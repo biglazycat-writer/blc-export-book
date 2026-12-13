@@ -1,8 +1,9 @@
 import { type ResourceEntry } from 'blc-plugin-sdk';
-import { readArticle, type ExportState } from '../../article-source';
-import { getSDK, getSession, workspaceTarget } from './sdk';
+import { getSDK, workspaceTarget } from './sdk';
 import type { WorkExportChapter, WorkExportManuscript, WorkExportScope } from '../types/models';
 import {resolveSourceImages,sourceWordCount} from './source-images';
+import { numberedChapterKey } from '../lib/numbered-chapter';
+import { hasChapterContent } from '../features/novels/work-export/manuscript';
 
 export async function listResources(path=''): Promise<ResourceEntry[]> {
   const entries: ResourceEntry[]=[];
@@ -58,19 +59,29 @@ function resourceDate(nanoseconds:number):string {
   return Number.isFinite(date.getTime()) ? date.toISOString() : '';
 }
 function chapter(id:string,title:string,content:string,volume_path='',updated_at=''):WorkExportChapter {
-  return {id,title,content,volume_path,synopsis:'',word_count:sourceWordCount(content),created_at:updated_at,updated_at};
+  return {id,title,content,volume_path,synopsis:'',word_count:sourceWordCount(content,id),created_at:updated_at,updated_at};
 }
 
 export async function getChapter(id:string):Promise<WorkExportChapter> {
-  const session=getSession(),ctx=session.context;
-  if (id===ctx.documentId && (session.state as ExportState)?.mode==='article') {
-    const source=(session.state as ExportState).articleSource;
-    if(!source || source.documentId!==id)throw new Error('请从文章重新打开排版导出，以读取本次稿件');
-    const content=await readArticle(getSDK().storage,source,workspaceTarget().workspaceId);
-    const title=source.resource ? basename(source.resource) : content.match(/^#\s+(.+)$/m)?.[1] || basename(id);
-    return chapter(id,title,resolveSourceImages(content,source.resource||id,workspaceTarget().workspaceId));
-  }
   return chapter(id,basename(id),resolveSourceImages(await readResource(id),id,workspaceTarget().workspaceId));
+}
+
+function withoutChapterIndexes(chapters: WorkExportChapter[]): WorkExportChapter[] {
+  const available = new Set(chapters.map(item => numberedChapterKey(basename(item.id))).filter(Boolean))
+  if (available.size < 2) return chapters
+
+  return chapters.filter(item => {
+    const name = basename(item.id).normalize('NFKC').trim()
+    if (name !== '章节目录' && name !== '目录') return true
+    const lines = item.content.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+    const keys = lines.map(numberedChapterKey)
+    const start = keys.findIndex(key => key !== null)
+    if (start < 0 || start > 6) return true
+    const references = keys.slice(start)
+    if (references.length < 3 || references.some(key => key === null)) return true
+    const matches = new Set(references.filter(key => available.has(key)))
+    return matches.size < 2
+  })
 }
 
 export async function loadWorkExportManuscript(_id:string,scope:WorkExportScope):Promise<WorkExportManuscript> {
@@ -94,12 +105,15 @@ export async function loadWorkExportManuscript(_id:string,scope:WorkExportScope)
           await walk(entry.Rel);
         } else if (/\.(md|markdown|txt)$/i.test(entry.Rel)) {
           const content=resolveSourceImages(await readResource(entry.Rel),entry.Rel,workspaceTarget().workspaceId);
-          result.chapters.push(chapter(entry.Rel,entry.Title||basename(entry.Name),content,volume,resourceDate(entry.ModTimeUnix)));
+          const title=entry.Title?.trim();
+          result.chapters.push(chapter(entry.Rel,title&&title!==entry.Name ? title : basename(entry.Rel),content,volume,resourceDate(entry.ModTimeUnix)));
         }
       }
     }
     await walk(root);
+    result.chapters = withoutChapterIndexes(result.chapters);
   }
+  result.chapters=result.chapters.filter(hasChapterContent);
   result.word_count=result.chapters.reduce((sum,c)=>sum+c.word_count,0);
   for(const volume of result.volumes) { const chapters=result.chapters.filter(c=>c.volume_path===volume.path);volume.chapter_count=chapters.length;volume.word_count=chapters.reduce((sum,c)=>sum+c.word_count,0); }
   return result;

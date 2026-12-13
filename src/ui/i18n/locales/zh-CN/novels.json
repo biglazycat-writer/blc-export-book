@@ -1,105 +1,17 @@
 {
-  "flags": { "pin": "置顶", "unpin": "取消置顶", "favorite": "收藏", "unfavorite": "取消收藏", "empty": "暂无收藏，点击卡片上的星标即可收藏" },
+  "flags": {
+    "pin": "置顶",
+    "unpin": "取消置顶",
+    "favorite": "收藏",
+    "unfavorite": "取消收藏",
+    "empty": "暂无收藏，点击卡片上的星标即可收藏"
+  },
   "imagePage": {
     "title": "图片查看与处理",
     "saveCopy": "保存副本",
     "createdAt": "创建于 {{date}}",
     "saved": "已保存：{{path}}",
     "unavailable": "图片已移动或删除"
-  },
-  "imageDesigner": {
-    "layoutTheme": "排版主题",
-    "layoutHint": "切换主题会应用霞鹜文楷和推荐排版，字号、留白等仍可继续微调。",
-    "layoutSampleTitle": "字里行间",
-    "layoutSampleBody": "把日常写成故事。",
-    "layoutSampleQuote": "让文字自由呼吸。",
-    "layoutSampleFooter": "创作手记",
-    "layouts": {
-      "essay": {
-        "name": "散文手记",
-        "hint": "首行缩进 · 舒展段落"
-      },
-      "editorial": {
-        "name": "杂志专栏",
-        "hint": "醒目标题 · 分隔线条"
-      },
-      "poetry": {
-        "name": "诗意摘录",
-        "hint": "居中构图 · 轻盈留白"
-      },
-      "minimal": {
-        "name": "极简清单",
-        "hint": "紧凑节奏 · 清晰层级"
-      }
-    },
-    "entry": "图片设计器",
-    "title": "图片设计器",
-    "subtitle": "把文字设计成值得分享的图片",
-    "back": "文档导出",
-    "preview": "图片预览",
-    "settings": "图片设置",
-    "design": "设计",
-    "content": "内容",
-    "theme": "配色",
-    "themes": {
-      "paper": "暖纸",
-      "sky": "晴空",
-      "peach": "蜜桃",
-      "forest": "青苔",
-      "lilac": "暮紫",
-      "midnight": "深蓝"
-    },
-    "canvas": "画布",
-    "ratio": "图片比例",
-    "ratios": {
-      "auto": "长图 · 自适应内容",
-      "portrait": "竖版海报 · 3:4",
-      "square": "方形卡片 · 1:1",
-      "landscape": "横版海报 · 16:9"
-    },
-    "width": "画布宽度",
-    "inset": "画布留白",
-    "background": "自定义底色",
-    "card": "内容卡片",
-    "padding": "卡片内边距",
-    "radius": "圆角",
-    "shadow": "柔和阴影",
-    "typography": "文字排版",
-    "font": "字体",
-    "fontFailed": "霞鹜文楷加载失败，请重试后再导出。",
-    "fonts": {
-      "sans": "现代黑体",
-      "serif": "经典宋体",
-      "wenkai": "霞鹜文楷"
-    },
-    "fontSize": "正文字号",
-    "lineHeight": "行距",
-    "align": "对齐",
-    "left": "左对齐",
-    "center": "居中",
-    "quality": "导出画质",
-    "scale": "清晰度",
-    "heading": "标题",
-    "showTitle": "显示标题",
-    "author": "署名",
-    "footer": "底部文字",
-    "markdown": "分享文案（Markdown）",
-    "draftHint": "这里的修改只用于本次图片，不会改动章节正文。可精简文案制作海报，或保留全文生成长图。",
-    "restore": "恢复章节正文",
-    "preparing": "正在准备图片…",
-    "livePreview": "实时预览",
-    "fit": "适应画布",
-    "zoomOut": "缩小预览",
-    "zoomIn": "放大预览",
-    "copy": "复制图片",
-    "export": "导出 PNG",
-    "exporting": "正在生成…",
-    "copied": "图片已复制",
-    "saved": "图片已保存",
-    "overflow": "内容超出了当前画布。请改用自适应长图、缩小字号或精简分享文案后再导出。",
-    "tooLarge": "图片超出尺寸上限，请降低清晰度或精简文案后导出。",
-    "imageFailed": "图片加载失败，请检查正文中的图片后重试。",
-    "encodeFailed": "图片生成失败，请重试。"
   },
   "unnamed": {
     "title": "未命名",
@@ -356,12 +268,53 @@
     "pdfHint": "固定版式，可打印"
   },
   "typeset": {
-    "back": "返回文章",
+    "templates": {
+      "basic-a4": {
+        "name": "基础 A4",
+        "description": "白色封面、黑白章标题，适合日常文稿。"
+      },
+      "title": "大懒猫写作书籍模板",
+      "format": "导出格式",
+      "details": "出版资料",
+      "autoCover": "选用的模板会根据书名和作者生成封面。",
+      "chapterPreview": "章节预览",
+      "wordPreview": "Word 版式预览",
+      "readingPreview": "流式章节预览",
+      "songting-book": {
+        "name": "中文书稿",
+        "description": "疏排正文、黑白题签与居中章题。"
+      },
+      "neat-book": {
+        "name": "教材",
+        "description": "青色章号、通栏细线与双端页眉。"
+      },
+      "wonderous-book": {
+        "name": "长篇小说",
+        "description": "衬线章题、右页起章与外侧页码。"
+      },
+      "bookly-modern": {
+        "name": "图文书",
+        "description": "绯红章首页与右侧色签页码，图文并排。"
+      },
+      "tufte-book": {
+        "name": "旁注书",
+        "description": "不对称书心，奇偶页交替留出外侧宽边栏。"
+      },
+      "memoir-verse": {
+        "name": "诗文集",
+        "description": "口袋开本，保留诗行、缩进与分节留白。"
+      },
+      "charged-ieee": {
+        "name": "双栏资料",
+        "description": "章首摘要、连续双栏正文与紧凑版心。"
+      }
+    },
+    "back": "返回创作区",
     "loading": "正在打开排版工作台…",
     "chapterScoped": "本章 · {{value}} 字",
     "badge": {
-      "book": "文件夹",
-      "chapter": "章节"
+      "article": "单篇",
+      "book": "文件夹"
     },
     "tabs": {
       "info": "书籍信息",
@@ -408,8 +361,7 @@
       "section": "书籍信息"
     },
     "content": {
-      "structure": "结构与内容",
-      "chapterHint": "单章导出只包含当前章节正文，目录、卷标题与简介页不会出现。"
+      "structure": "结构与内容"
     },
     "layout": {
       "page": "纸张与边距",
@@ -476,6 +428,10 @@
       "logoTooLarge": "标志图片不能超过 6MB"
     },
     "preview": {
+      "selectChapter": "预览章节",
+      "fullBook": "整本预览",
+      "backToChapter": "返回章节预览",
+      "pageNumber": "跳到页码",
       "title": "版式预览",
       "prevPage": "上一页",
       "nextPage": "下一页",
@@ -576,6 +532,7 @@
     "readingChapters": "正在读取章节…",
     "embeddedResourceFailed": "读取《{{title}}》中的嵌入图形失败：{{error}}",
     "waitingSave": "等待选择保存位置…",
+    "writingFile": "正在写入文件…",
     "saveCancelled": "已取消保存",
     "cancelled": "已取消导出",
     "largeFileWarning": "文件超过 400MB，保存可能较慢，建议减少图片或改用 EPUB",

@@ -1,9 +1,10 @@
+import { bookSections, pagePlacement } from './book-structure'
 import { collectJsonFigureNumbers, figureCaptionLabel } from '../../../lib/figure-caption'
 import { calloutStyle, COLLAPSIBLE_DEFAULT_SUMMARY } from '../../../lib/rich-blocks'
 import type {
   BookChapter,
   BookMetadata,
-  BookVolume,
+  FrontMatterPage,
   PageBandSettings,
   PageFooterSettings,
   PageRuleStyle,
@@ -12,7 +13,37 @@ import type {
 } from './types'
 import { bandSlotTemplates, parseBandTemplate } from './page-band'
 import { paperSizeMm, pdfBodyFontName } from './presets'
-import { COVER_PALETTES, type CoverPalette } from './cover'
+import {
+  BOOK_COLUMN_GAP_MM,
+  BOOK_FIGURE_MAX_PAGE_FRACTION,
+  BOOK_MARGIN_NOTE,
+  BOOK_SERIF_FONT,
+  BOOK_SECTION_SIZES,
+  BOOK_TOC_BAND_FILL,
+  BOOK_COVER_INSET_MM,
+  BOOK_COVER_RAY_FROM_DEG,
+  BOOK_COVER_RAY_LIFT_MM,
+  BOOK_COVER_RAY_TO_DEG,
+  BOOK_COVER_RAY_COUNT,
+  BOOK_COVER_RAY_FROM,
+  BOOK_COVER_RAY_INNER_MM,
+  BOOK_COVER_RAY_OUTER_MM,
+  BOOK_COVER_RAY_TO,
+  BOOK_COVER_RAY_WIDTH_MM,
+  bookCoverRayColor,
+  BOOK_TEMPLATES,
+  BOOK_TOC_TITLE_GAP_EM,
+  BOOK_VOLUME_TITLE_SIZE_EM,
+  bookChapterHeading,
+  bookCoverImprint,
+  bookHeadingFont,
+  bookNoteFont,
+  bookNumberFont,
+  bookSectionFont,
+  bookTocCompanion,
+  coverTitleLineBreaks,
+  type BookTemplate,
+} from './book-templates'
 import { throwIfAborted } from './progress'
 import { nt } from '../nt'
 
@@ -32,8 +63,13 @@ export interface TypstAssetRef {
 }
 
 export interface TypstRenderOptions {
+  chapterOutline?: boolean
+  bodyMode?: BookTemplate['bodyMode']
+  /** Theme being rendered; supplies the margin-note face for marginalia layouts. */
+  layout?: BookTemplate
   headingOffset: number
   contentWidthPt: number
+  maxImageHeightPt?: number
   tableSizePt: number
   /** Original src → embedded picture. Returns null for missing pictures. */
   imageSrc: (src: string) => TypstAssetRef | null
@@ -157,14 +193,21 @@ function renderText(node: TypstJsonNode): string {
   return source
 }
 
-function imageWidth(ref: TypstAssetRef, contentWidthPt: number): string {
-  const width = ref.width > 0 ? ref.width * PX_TO_PT : contentWidthPt
-  if (width >= contentWidthPt || width <= 0) return '100%'
-  return `${Math.round(width)}pt`
+function imageBox(ref: TypstAssetRef, contentWidthPt: number, maxHeightPt: number, displayWidth?: number) {
+  const sourceWidth = ref.width > 0 ? ref.width * PX_TO_PT : contentWidthPt
+  const naturalWidth = displayWidth && displayWidth > 0 ? displayWidth * PX_TO_PT : sourceWidth
+  const ratio = ref.width > 0 && ref.height > 0 ? ref.height / ref.width : 0.62
+  const naturalHeight = naturalWidth * ratio
+  const scale = Math.min(1, contentWidthPt / naturalWidth, maxHeightPt / naturalHeight)
+  return { width: Math.max(0.1, naturalWidth * scale), height: Math.max(0.1, naturalHeight * scale) }
 }
 
-function imageCall(ref: TypstAssetRef, width: string): string {
-  return `#image(${typstString(ref.path)}, width: ${width}, alt: "图片")`
+function imageCall(ref: TypstAssetRef, options: TypstRenderOptions): string {
+  return imageMarkup(ref, imageBox(ref, options.contentWidthPt, options.maxImageHeightPt ?? options.contentWidthPt), '图片')
+}
+
+function imageMarkup(ref: TypstAssetRef, box: { width: number; height: number }, alt: string): string {
+  return `#image(${typstString(ref.path)}, width: ${pt(box.width)}, height: ${pt(box.height)}, fit: "contain", alt: ${typstString(alt)})`
 }
 
 function missingImage(alt: string): string {
@@ -178,7 +221,7 @@ function renderFormula(node: TypstJsonNode, options: TypstRenderOptions): string
   const ref = options.formulaSrc(latex, display)
   if (ref) {
     if (display) {
-      return `#block(above: 0.7em, below: 0.7em, width: 100%)[#align(center)[${imageCall(ref, imageWidth(ref, options.contentWidthPt))}]]`
+      return `#block(above: 0.7em, below: 0.7em, width: 100%)[#align(center)[${imageCall(ref, options)}]]`
     }
     return `#image(${typstString(ref.path)}, height: 1.15em, alt: "公式")`
   }
@@ -197,18 +240,74 @@ function renderInline(node: TypstJsonNode, options: TypstRenderOptions): string 
   return (node.content || []).map((child) => renderInline(child, options)).join('')
 }
 
-function renderImage(node: TypstJsonNode, options: TypstRenderOptions): string {
+function renderImage(
+  node: TypstJsonNode,
+  options: TypstRenderOptions,
+  topLevel = false,
+  availableWidthPt = options.contentWidthPt,
+): string {
   const src = typeof node.attrs?.src === 'string' ? node.attrs.src : ''
   const alt = String(node.attrs?.alt || '图片')
   const ref = src ? options.imageSrc(src) : null
   if (!ref) return missingImage(alt)
   const caption = figureCaptionLabel(node.attrs?.caption, options.figureNumbers.get(node) ?? null)
-  const image = imageCall(ref, imageWidth(ref, options.contentWidthPt))
-  if (caption) {
-    // figure(...) arguments are code mode: drop the leading # from the image call.
-    return `#figure(${image.slice(1)}, caption: [${text(caption)}], numbering: none)`
+  const maxHeight = options.maxImageHeightPt ?? options.contentWidthPt
+  const requestedWidth = Number(node.attrs?.width)
+  const box = imageBox(ref, availableWidthPt, maxHeight, Number.isFinite(requestedWidth) ? requestedWidth : undefined)
+  const image = imageMarkup(ref, box, alt)
+  if (caption && topLevel && options.bodyMode === 'marginalia') {
+    const layout = options.layout
+    const noteFont = pdfFontTuple([layout ? bookNoteFont(layout) : BOOK_SERIF_FONT, 'Noto Emoji', BOOK_SERIF_FONT])
+    const noteColor = layout?.muted ?? '#586159'
+    const note = `[#set par(first-line-indent: 0em, justify: false, leading: 0.52em)
+      #text(font: ${noteFont}, size: 0.8em, fill: rgb("${noteColor}"))[${text(caption)}]]`
+    const imageCell = `[${image}]`
+    const noteGrid = (imageFirst: boolean) => imageFirst
+      ? `grid(columns: (${options.contentWidthPt}pt, ${BOOK_MARGIN_NOTE.widthMm}mm), column-gutter: ${BOOK_MARGIN_NOTE.gapMm}mm, align: (center + top, left + top), ${imageCell}, ${note})`
+      : `grid(columns: (${BOOK_MARGIN_NOTE.widthMm}mm, ${options.contentWidthPt}pt), column-gutter: ${BOOK_MARGIN_NOTE.gapMm}mm, align: (left + top, center + top), ${note}, ${imageCell})`
+    return `#block(above: 1em, below: 1em, width: 100%)[#context {
+      if calc.even(here().page()) {
+        pad(left: -${BOOK_MARGIN_NOTE.widthMm + BOOK_MARGIN_NOTE.gapMm}mm)[#${noteGrid(false)}]
+      } else {
+        ${noteGrid(true)}
+      }
+    }]`
   }
-  return `#block(above: 0.8em, below: 0.8em, width: 100%)[#align(center)[${image}]]`
+  const placement = topLevel && options.bodyMode !== 'marginalia' && box.height >= maxHeight * 0.7 ? ', placement: auto' : ''
+  const captionArg = caption ? `, caption: [${text(caption)}]` : ''
+  return `#figure(${image.slice(1)}${captionArg}, numbering: none${placement})`
+}
+
+function renderImageGrid(nodes: TypstJsonNode[], options: TypstRenderOptions): string {
+  const columns = nodes.length === 2 || nodes.length === 4 ? 2 : 3
+  const gutterPt = 8
+  const cellWidthPt = (options.contentWidthPt - gutterPt * (columns - 1)) / columns
+  const cells = nodes.map((node) => {
+    const src = typeof node.attrs?.src === 'string' ? node.attrs.src : ''
+    const alt = String(node.attrs?.alt || '图片')
+    const ref = src ? options.imageSrc(src) : null
+    if (!ref) return `[${missingImage(alt)}]`
+    const caption = figureCaptionLabel(node.attrs?.caption, options.figureNumbers.get(node) ?? null)
+    const requestedWidth = Number(node.attrs?.width)
+    const maxHeight = options.maxImageHeightPt ?? options.contentWidthPt
+    const box = imageBox(
+      ref,
+      cellWidthPt,
+      maxHeight,
+      Number.isFinite(requestedWidth) ? requestedWidth : undefined,
+    )
+    const image = imageMarkup(ref, box, alt)
+    const captionArg = caption ? `, caption: [${text(caption)}]` : ''
+    return `[#figure(${image.slice(1)}${captionArg}, numbering: none)]`
+  })
+  const columnSpec = Array.from({ length: columns }, () => '1fr').join(', ')
+  return `#block(above: 0.8em, below: 0.8em, width: 100%)[#grid(
+    columns: (${columnSpec}),
+    column-gutter: ${gutterPt}pt,
+    row-gutter: 10pt,
+    align: center + top,
+    ${cells.join(', ')},
+  )]`
 }
 
 function renderList(node: TypstJsonNode, options: TypstRenderOptions, ordered: boolean): string {
@@ -283,7 +382,7 @@ function renderTable(node: TypstJsonNode, options: TypstRenderOptions): string {
   return `#block(width: 100%, above: 0.9em, below: 0.9em)[#set par(first-line-indent: 0em, spacing: 0.35em, justify: false)\n#set text(size: ${options.tableSizePt}pt, hyphenate: true)\n#align(left)[#table(columns: (${columnSpec}), stroke: 0.5pt + luma(200), inset: (x: 7pt, y: 5.5pt), ${parts.join(', ')})]]`
 }
 
-function renderBlock(node: TypstJsonNode, options: TypstRenderOptions): string {
+function renderBlock(node: TypstJsonNode, options: TypstRenderOptions, topLevel = false): string {
   if (!node) return ''
   switch (node.type) {
     case 'heading': {
@@ -294,7 +393,8 @@ function renderBlock(node: TypstJsonNode, options: TypstRenderOptions): string {
         align === 'center' || align === 'right'
           ? `#align(${align})[${body || text('')}]`
           : body || text('')
-      return `#heading(level: ${level}, outlined: true)[${content}]`
+      const outline = options.chapterOutline ? 'outlined: false, bookmarked: true' : 'outlined: true'
+      return `#heading(level: ${level}, ${outline})[${content}]`
     }
     case 'paragraph': {
       const body = renderInline(node, options) || text('')
@@ -340,7 +440,7 @@ function renderBlock(node: TypstJsonNode, options: TypstRenderOptions): string {
       if (String(node.attrs?.language || '').toLowerCase() === 'mermaid') {
         const ref = options.mermaidSrc(source.trim())
         if (ref) {
-          return `#block(above: 0.8em, below: 0.8em, width: 100%)[#align(center)[${imageCall(ref, imageWidth(ref, options.contentWidthPt))}]]`
+          return `#block(above: 0.8em, below: 0.8em, width: 100%)[#align(center)[${imageCall(ref, options)}]]`
         }
       }
       const language = String(node.attrs?.language || '').toLowerCase().replace(/[^a-z0-9_+-]/g, '')
@@ -357,19 +457,17 @@ function renderBlock(node: TypstJsonNode, options: TypstRenderOptions): string {
       return renderTable(node, options)
     case 'image':
     case 'resizableImage':
-      return renderImage(node, options)
-    case 'mediaRow':
-      // Legacy mediaRow: flatten cell children as sibling blocks.
-      return (node.content || [])
-        .flatMap((cell) =>
-          (cell.content || []).map((child) =>
-            child.type === 'image' || child.type === 'resizableImage'
-              ? renderImage(child, options)
-              : renderBlock(child, options),
-          ),
-        )
-        .filter(Boolean)
-        .join('\n\n')
+      return renderImage(node, options, topLevel)
+    case 'mediaRow': {
+      const children = (node.content || []).flatMap((cell) => cell.content || [])
+      const images = children.filter(
+        (child) => child.type === 'image' || child.type === 'resizableImage',
+      )
+      if (images.length >= 2 && images.length === children.length) {
+        return renderImageGrid(images, options)
+      }
+      return children.map((child) => renderBlock(child, options)).filter(Boolean).join('\n\n')
+    }
     case 'pageBreak':
       return '#pagebreak()'
     case 'callout': {
@@ -406,10 +504,57 @@ export function renderDocTypst(
   options: TypstRenderOptions,
 ): string {
   if (!doc) return ''
-  return (doc.content || [])
-    .map((child) => renderBlock(child, options))
-    .filter(Boolean)
-    .join('\n\n')
+  const nodes = doc.content || []
+  const blocks: string[] = []
+  for (let index = 0; index < nodes.length;) {
+    const node = nodes[index]
+    const image = node.type === 'image' || node.type === 'resizableImage'
+    if (!image || options.bodyMode === 'marginalia') {
+      const block = renderBlock(node, options, true)
+      if (block) blocks.push(block)
+      index += 1
+      continue
+    }
+    let end = index + 1
+    while (end < nodes.length) {
+      const next = nodes[end]
+      if (next.type !== 'image' && next.type !== 'resizableImage') break
+      end += 1
+    }
+    const group = nodes.slice(index, end)
+    blocks.push(group.length > 1 ? renderImageGrid(group, options) : renderImage(node, options, true))
+    index = end
+  }
+  if (options.bodyMode !== 'columns') return blocks.join('\n\n')
+
+  // One column container per page. Closing it at every heading made Typst fill
+  // only the left column of each section: this Typst version does not balance
+  // `columns`, so a short section printed as a single column and the next
+  // heading skipped the empty right half. A continuous container fills both
+  // columns on every page, and headings stay inside the flow.
+  //
+  // An explicit page break cannot live inside a `columns` container ("page
+  // breaks are not allowed inside of containers"), so the body is split there
+  // and the break is emitted between two containers.
+  const parts: string[] = []
+  let segment: string[] = []
+  const flush = () => {
+    if (segment.length === 0) return
+    parts.push(`#columns(2, gutter: ${BOOK_COLUMN_GAP_MM}mm)[\n${segment.join('\n\n')}\n]`)
+    segment = []
+  }
+  for (const block of blocks) {
+    if (block === '#pagebreak()') {
+      flush()
+      parts.push(block)
+    } else {
+      segment.push(block)
+    }
+  }
+  flush()
+  while (parts[0] === '#pagebreak()') parts.shift()
+  while (parts.at(-1) === '#pagebreak()') parts.pop()
+  return parts.join('\n\n')
 }
 
 export function collectTypstFigureNumbers(book: {
@@ -427,8 +572,7 @@ export interface BuildTypstBookSourceInput {
   contentWidthPt: number
   includeSynopsis?: boolean
   coverPath?: string | null
-  /** Palette for the default cover; ignored when `coverPath` is set. */
-  coverPalette?: CoverPalette
+  pagePaths?: Map<string, string>
   /** Header logo registered as a compiler asset. */
   branding?: TypstBrandingAsset | null
   imageSrc: (src: string) => TypstAssetRef | null
@@ -446,25 +590,6 @@ export interface TypstChapterFile {
 export interface TypstBookSource {
   main: string
   chapters: TypstChapterFile[]
-}
-
-type VolumeNode = {
-  volume: BookVolume
-  children: VolumeNode[]
-}
-
-function volumeTree(volumes: BookVolume[]): VolumeNode[] {
-  const nodes = new Map<string, VolumeNode>()
-  for (const volume of volumes) nodes.set(volume.path, { volume, children: [] })
-  const roots: VolumeNode[] = []
-  for (const volume of volumes) {
-    const node = nodes.get(volume.path)
-    if (!node) continue
-    const parent = volume.parentPath ? nodes.get(volume.parentPath) : undefined
-    if (parent && parent !== node) parent.children.push(node)
-    else roots.push(node)
-  }
-  return roots
 }
 
 function pad(value: number, length: number): string {
@@ -486,7 +611,8 @@ function mm(value: number): string {
 
 function frontMargin(settings: PdfExportSettings): string {
   const { top, bottom, inside, outside } = settings.marginsMm
-  return `(top: ${mm(top)}, bottom: ${mm(bottom)}, left: ${mm(inside)}, right: ${mm(outside)})`
+  const right = BOOK_TEMPLATES[settings.templateId].bodyMode === 'marginalia' ? inside : outside
+  return `(top: ${mm(top)}, bottom: ${mm(bottom)}, left: ${mm(inside)}, right: ${mm(right)})`
 }
 
 function bodyMargin(settings: PdfExportSettings): string {
@@ -560,6 +686,7 @@ function pageBandArg(
   band: PageBandSettings,
   meta: BookMetadata,
   kind: 'header' | 'footer',
+  layout: BookTemplate,
   logo?: TypstBrandingAsset | null,
 ): string | null {
   if (!band.enabled) return null
@@ -604,12 +731,90 @@ function pageBandArg(
     ? (kind === 'header' ? `${grid}\n#v(2pt)\n${rule}` : `${rule}\n#v(2pt)\n${grid}`)
     : grid
   return `${kind}: context {
-    set text(size: 9pt, fill: luma(120))
+    set text(font: ${pdfFontTuple([bookNumberFont(layout), BOOK_SERIF_FONT])}, size: 9pt, fill: luma(105))
     block(width: 100%)[
       #set par(justify: false, first-line-indent: 0em, spacing: 0.2em)
       ${body}
     ]
   }`
+}
+
+function runningText(value: string): string {
+  return value.replace(/\s+/g, ' ').trim()
+}
+
+function bookPageBands(book: WorkBookModel, settings: PdfExportSettings) {
+  const layout = BOOK_TEMPLATES[settings.templateId]
+  const numberFont = pdfFontTuple([bookNumberFont(layout), BOOK_SERIF_FONT])
+  const style = layout.runningStyle
+  const title = typstString(runningText(book.meta.title))
+  const headerSetup = `
+    let physical-page = here().page()
+    let opening = query(<book-chapter>).find(it => it.location().page() == physical-page)
+    let previous = query(selector(<book-chapter>).before(here())).at(-1, default: none)
+    let chapter = if opening != none { opening } else { previous }
+    let fit = value => layout(size => {
+      let natural = measure(text(value))
+      let scale = if natural.width > 0pt { calc.min(1, size.width / natural.width) } else { 1 }
+      text(size: 8.5pt * scale, value)
+    })
+  `
+  let header = ''
+  let footer = ''
+  if (style === 'centered-chapter') {
+    header = `
+      align(center, fit(if chapter == none { ${title} } else { chapter.value }))
+      v(2pt)
+      line(length: 100%, stroke: 0.5pt + rgb("${layout.rule}"))
+    `
+  } else if (style === 'title-and-chapter' || style === 'editorial') {
+    header = `
+      layout(size => {
+        let gap = 8.5pt
+        let title-width = calc.min(measure(text(${title})).width, (size.width - gap) / 2)
+        grid(
+          columns: (title-width, 1fr),
+          column-gutter: gap,
+          align(left, fit(${title})),
+          align(right, fit(if chapter == none { [] } else { chapter.value })),
+        )
+      })
+      v(2pt)
+      line(length: 100%, stroke: 0.5pt + rgb("${layout.rule}"))
+    `
+    if (style === 'editorial') {
+      footer = `footer: context {
+        align(right, box(fill: rgb("${layout.accent}"), inset: (x: 0.6em, y: 0.22em),
+          text(font: ${numberFont}, size: 9pt, fill: white, weight: "bold", counter(page).display())))
+      }`
+    }
+  } else if (style === 'outer-folio') {
+    header = `
+      let last-body = query(selector(<book-chapter-end>).before(here())).at(-1, default: none)
+      let next-opening = query(selector(<book-chapter>).after(here())).at(0, default: none)
+      let blank = (next-opening != none and next-opening.location().page() > physical-page
+        and last-body != none and last-body.location().page() < physical-page)
+      if opening != none or chapter == none or blank { return }
+      let even = calc.even(physical-page)
+      grid(
+        columns: (2em, 1fr, 2em),
+        if even { counter(page).display() } else { [] },
+        align(center, fit(if even { text(style: "italic", ${typstString(runningText(book.meta.author || book.meta.title))}) }
+          else { smallcaps(${title}) })),
+        align(right, if even { [] } else { counter(page).display() }),
+      )
+    `
+    footer = 'footer: none'
+  }
+  return {
+    header: header && settings.header.enabled ? `header: context {
+      set par(justify: false, first-line-indent: 0em)
+      set text(font: ${numberFont}, size: 8.5pt, fill: rgb("${layout.muted}"))
+      ${headerSetup}
+      ${header}
+    }` : null,
+    footer: footer && settings.footer.enabled ? footer : null,
+  }
 }
 
 function bandPlainLength(template: string, meta: BookMetadata): number {
@@ -684,31 +889,16 @@ interface LineMetrics {
 }
 
 function lineMetrics(settings: PdfExportSettings): LineMetrics {
-  const leading = Math.max(0.2, settings.lineSpacing - LINE_BOX_EM)
+  const leading = Math.round(Math.max(0.2, settings.lineSpacing - LINE_BOX_EM) * 100) / 100
   return {
     pitch: settings.bodySizePt * settings.lineSpacing,
     leading,
     // A paragraph break needs at least one full pitch, otherwise it reads
     // tighter than a line break. The extra 0.25em keeps the break visible
     // when paragraphs are not indented.
-    spacing: leading + 0.25,
+    spacing: Math.round((leading + BOOK_TEMPLATES[settings.templateId].paragraphGapEm) * 100) / 100,
   }
 }
-
-/**
- * Heading sizes relative to the body text, with the space above and below in
- * units of one body line pitch. The gap above is always clearly larger than
- * the gap below: that asymmetry is what makes a heading look attached to the
- * text it introduces instead of floating between two paragraphs.
- */
-const HEADINGS = [
-  { size: 1.9, above: 1.3, below: 0.9, center: true },
-  { size: 1.5, above: 1.1, below: 0.5, center: false },
-  { size: 1.28, above: 0.95, below: 0.42, center: false },
-  { size: 1.14, above: 0.8, below: 0.35, center: false },
-  { size: 1.0, above: 0.7, below: 0.3, center: false },
-  { size: 1.0, above: 0.7, below: 0.3, center: false },
-]
 
 function pt(value: number): string {
   return `${Math.round(value * 10) / 10}pt`
@@ -732,17 +922,67 @@ function pdfRawFont(settings: PdfExportSettings): string {
   return pdfFontTuple(['Noto Sans Mono', 'Noto Emoji', body, 'Noto Serif SC'])
 }
 
-function headingShows(settings: PdfExportSettings): string {
+function headingShows(settings: PdfExportSettings, chapterLevel = 1, book = false): string {
+  const layout = BOOK_TEMPLATES[settings.templateId]
   const { pitch } = lineMetrics(settings)
-  return HEADINGS.map((spec, index) => {
+  return Array.from({ length: 6 }, (_, index) => {
     const level = index + 1
-    const size = Math.round(settings.bodySizePt * spec.size * 10) / 10
-    const body = `#text(size: ${pt(size)}, weight: "bold")[#it.body]`
-    const content = spec.center ? `#align(center)[${body}]` : body
-    // `sticky` keeps a heading from being orphaned at the bottom of a page;
-    // `leading` is tightened because a wrapped heading is not running text.
-    return `#show heading.where(level: ${level}): it => block(above: ${pt(pitch * spec.above)}, below: ${pt(pitch * spec.below)}, width: 100%, sticky: true)[#set par(leading: 0.45em, justify: false)\n${content}]`
-  }).join('\n')
+    const chapter = level === chapterLevel
+    if (book && chapter && layout.chapterStyle !== 'plain') return ''
+    const sizeEm = chapter ? layout.chapterSizeEm
+      : level < chapterLevel ? BOOK_VOLUME_TITLE_SIZE_EM
+      : BOOK_SECTION_SIZES[level - chapterLevel - 1] ?? 1.14
+    const align = level <= chapterLevel ? layout.align : 'left'
+    const above = chapter ? '0pt' : pt(pitch * 1.1)
+    const below = chapter ? pt(settings.bodySizePt * layout.chapterBottomEm) : pt(pitch * 0.5)
+    const inset = chapter ? `#v(${pt(settings.bodySizePt * layout.chapterTopEm)})\n` : ''
+    const color = level <= chapterLevel ? layout.accent : layout.foreground
+    const font = pdfFontTuple([level <= chapterLevel ? bookHeadingFont(layout) : bookSectionFont(layout), settings.bodyFont, 'Noto Emoji', BOOK_SERIF_FONT])
+    const rule = chapter && layout.bodyMode === 'columns' ? `\n#v(0.7em)\n#line(length: 100%, stroke: 0.55pt + rgb("${layout.rule}"))` : ''
+    const block = `block(above: ${above}, below: ${below}, width: 100%, sticky: true)[${inset}#set par(leading: 0.45em, justify: false, first-line-indent: 0em)\n#align(${align})[#text(font: ${font}, size: ${pt(settings.bodySizePt * sizeEm)}, fill: rgb("${color}"), weight: "bold")[#it.body]]${rule}]`
+    // The front matter and the contents title are bookmark-only headings: their
+    // text is hidden, so the block above would print nothing but the chapter
+    // rule — a stray line under 目录 and on every front matter page.
+    const show = rule ? `if it.outlined { ${block} } else { it }` : block
+    return `#show heading.where(level: ${level}): it => ${show}`
+  }).filter(Boolean).join('\n')
+}
+
+function chapterOpeningRule(settings: PdfExportSettings, chapterLevel: number): string {
+  const layout = BOOK_TEMPLATES[settings.templateId]
+  if (layout.chapterStyle === 'plain') return ''
+  const size = pt(settings.bodySizePt * layout.chapterSizeEm)
+  const below = pt(settings.bodySizePt * layout.chapterBottomEm)
+  const font = pdfFontTuple([bookHeadingFont(layout), settings.bodyFont, 'Noto Emoji', BOOK_SERIF_FONT])
+  const numberFont = pdfFontTuple([bookNumberFont(layout), BOOK_SERIF_FONT])
+  // Keep the complete source title in the native heading for the outline and bookmarks.
+  const opening = layout.chapterStyle === 'ruled'
+    ? `
+      #v(${pt(settings.bodySizePt * layout.chapterTopEm)})
+      #if lead != "" [#text(font: ${numberFont}, size: 11pt, fill: rgb("${layout.accent}"), lead)#v(5mm)]
+      #text(size: ${size}, fill: rgb("${layout.foreground}"), caption)
+      #v(5mm)
+      #line(length: 100%, stroke: 0.6pt + rgb("${layout.rule}"))
+    `
+    : `
+      #block(width: 100%, inset: (x: 1.4em, y: 1.3em),
+        fill: gradient.linear(rgb("${layout.accent}"), rgb("#fae5ea")))[
+        #if lead != "" [#text(font: ${numberFont}, size: 1.5em, fill: white, lead)#v(0.65em)]
+        #align(right)[#block(width: 80%, fill: rgb("${layout.accent}"),
+          radius: 1em, inset: (x: 0.85em, y: 0.5em))[
+          #text(size: ${size}, fill: white, caption)
+        ]]
+      ]
+    `
+  return `#show heading.where(level: ${chapterLevel}): it => {
+    if type(it.supplement) != content or it.supplement.func() != metadata { return it }
+    let (lead, caption) = it.supplement.value
+    block(width: 100%, below: ${below}, sticky: true)[
+      #set par(leading: 0.48em, justify: false, first-line-indent: 0em)
+      #set text(font: ${font}, weight: "bold")
+      ${opening}
+    ]
+  }`
 }
 
 /**
@@ -759,10 +999,11 @@ const BULLET_MARKERS = [
   '[–]',
 ]
 
-function listShows(): string {
+function listShows(layout: BookTemplate): string {
+  const font = pdfFontTuple([bookNumberFont(layout), BOOK_SERIF_FONT])
   return [
     `#set list(indent: 1.5em, body-indent: 0.55em, spacing: 0.35em, marker: (${BULLET_MARKERS.join(', ')}))`,
-    '#set enum(indent: 1.8em, body-indent: 0.55em, spacing: 0.35em)',
+    `#set enum(indent: 1.8em, body-indent: 0.55em, spacing: 0.35em, numbering: (..numbers) => text(font: ${font}, numbering("1.", ..numbers)))`,
   ].join('\n')
 }
 
@@ -787,84 +1028,172 @@ function bookmarkAnchor(level: number, title: string): string {
   return `#place(top + left)[#heading(level: ${level}, outlined: false, bookmarked: true)[#hide[${text(title)}]]]`
 }
 
-function coverSource(
+/**
+ * 教材封面：几何放射扇形（纯 Typst 矢量）。
+ *
+ * 参考技术教程样张的「放射扇形」版：右下角一组同心圆弧带，颜色由深青绿渐变
+ * 到浅灰；左上依次是栏目标签、大标题、副标题、短细线、作者/日期。文字排在
+ * 左半页，避开图形。所有尺寸用 mm/em，跟随纸张与正文字号缩放。
+ */
+function monographCoverSource(
   book: WorkBookModel,
-  coverPath: string | null,
-  palette: CoverPalette,
+  design: BookTemplate['cover'],
   settings: PdfExportSettings,
+  titleFont: string,
 ): string {
+  const { title, subtitle, author } = book.meta
+  // 所有封面只包含书名、副标题与作者；出版信息留给书籍元数据。
+
+  // 放射楔形：圆心锚在版心右下、上移一段，40 条细线从正上(270°)到正左(180°)
+  // 张开，颜色沿深青绿 → 浅灰线性插值。Typst 内容块里每行代码前必须加 `#`，
+  // 否则 rgb("#…") 里的 `#` 会被当成行内表达式起点而报错。
+  const rayFrom = BOOK_COVER_RAY_FROM_DEG * Math.PI / 180
+  const rayTo = BOOK_COVER_RAY_TO_DEG * Math.PI / 180
+  const rays = Array.from({ length: BOOK_COVER_RAY_COUNT }, (_, index) => {
+    const t = index / (BOOK_COVER_RAY_COUNT - 1)
+    const angle = rayTo - (rayTo - rayFrom) * t
+    const x1 = (Math.cos(angle) * BOOK_COVER_RAY_INNER_MM).toFixed(2)
+    const y1 = (Math.sin(angle) * BOOK_COVER_RAY_INNER_MM).toFixed(2)
+    const x2 = (Math.cos(angle) * BOOK_COVER_RAY_OUTER_MM).toFixed(2)
+    const y2 = (Math.sin(angle) * BOOK_COVER_RAY_OUTER_MM).toFixed(2)
+    const c = bookCoverRayColor(index)
+    return `#line(start: (${x1}mm, ${y1}mm), end: (${x2}mm, ${y2}mm), stroke: ${BOOK_COVER_RAY_WIDTH_MM}mm + rgb("${c}"))`
+  }).join('\n      ')
+
+  const titleSize = settings.bodySizePt * design.titleSizeEm
+  const innerWidthPt = paperSizeMm(settings.paper).width * 72 / 25.4 - 2 * 26
+  const breaks = coverTitleLineBreaks(title, Math.floor(innerWidthPt / titleSize))
+  const titleChars = Array.from(title.trim())
+  let offset = 0
+  const titleSource = (breaks.length
+    ? breaks.map(size => {
+      const part = text(titleChars.slice(offset, offset + size).join(''))
+      offset += size
+      return part
+    })
+    : [text(title)]).join(' \\\n')
+
+  // 封面页的 page margin 是 0pt（让扇形能贴到纸张边缘），所以文字一侧的留白由
+  // 这里的 pad 给；否则书名会正好压在第一像素上，看起来像被裁掉半个字。
+  const inset = `${BOOK_COVER_INSET_MM}mm`
+  return `#block(width: 100%, height: 100%, fill: rgb("${design.background}"))[
+    #set par(justify: false, first-line-indent: 0em, leading: 0.5em, spacing: 0em)
+    #place(bottom + right, dy: -${BOOK_COVER_RAY_LIFT_MM}mm)[#block(width: 0pt, height: 0pt)[
+      ${rays}
+    ]]
+    #v(24%)
+    #pad(left: ${inset}, right: ${inset})[
+      #text(font: ${titleFont}, size: ${pt(titleSize)}, weight: "bold", fill: rgb("${design.foreground}"))[${titleSource}]
+      ${subtitle.trim() ? `#v(0.9em)\n#text(size: 1.25em)[${text(subtitle)}]` : ''}
+      #v(2.6em)
+      #line(length: 22mm, stroke: 0.9pt + rgb("${design.rule}"))
+      ${author.trim() ? `#v(1em)\n#text(size: 1.05em)[${text(author)}]` : ''}
+    ]
+  ]`
+}
+
+function coverSource(book: WorkBookModel, coverPath: string | null, settings: PdfExportSettings): string {
   if (coverPath) {
     return `#image(${typstString(coverPath)}, width: 100%, height: 100%, fit: "cover")`
   }
-  return vectorCoverSource(book, palette, settings)
+  const layout = BOOK_TEMPLATES[settings.templateId]
+  const design = layout.cover
+  const { title, subtitle, author } = book.meta
+  const style = design.style
+  const align = style === 'plain' || style === 'editorial' ? 'left' : 'center'
+  const titleFont = pdfFontTuple([bookHeadingFont(layout), settings.bodyFont, 'Noto Emoji', BOOK_SERIF_FONT])
+  if (style === 'tufte') {
+    return `#block(width: 100%, height: 100%, fill: rgb("${design.background}"))[
+      #set par(justify: false, first-line-indent: 0em, leading: 0.55em)
+      #v(9%)
+      #align(center)[#block(width: 76%, height: 81%)[#align(left)[
+        #text(size: 1.05em, tracking: 0.08em, fill: rgb("${design.muted}"))[${text(author)}]
+        #v(16%)
+        #text(font: ${titleFont}, size: ${pt(settings.bodySizePt * design.titleSizeEm)}, fill: rgb("${design.foreground}"))[${text(title)}]
+        #v(1em)
+        #text(size: 1.2em, fill: rgb("${design.muted}"))[${text(subtitle)}]
+        #v(1fr)
+        #text(size: 1.05em, fill: rgb("${design.foreground}"))[${text(author)}]
+      ]]]
+    ]`
+  }
+  const lines: string[] = []
+  if (style === 'plain') {
+    // 极简内框：整页一道细框，框内一枚短粗墨条、左对齐大标题，底部一条细线压住
+    // 作者名。No edition line: the framed cover carries the book alone.
+    const bar = `#rect(width: 22mm, height: 4.4mm, fill: rgb("${design.foreground}"))`
+    const foot = [
+      `#line(length: 100%, stroke: 0.5pt + rgb("${design.rule}"))`,
+      author.trim() ? `#v(1.4em)\n#text(size: 1.05em, fill: rgb("${design.foreground}"))[${text(author)}]` : '',
+    ].filter(Boolean).join('\n')
+    // 内框的可用宽度（pt）：框宽 86% 的页宽减去两侧 15mm 内缩。标题按这个宽度
+    // 算一行放得下几个字，再由 coverTitleLineBreaks 均分，避免末尾挂孤字。
+    const titlePt = settings.bodySizePt * design.titleSizeEm
+    const innerWidthPt = paperSizeMm(settings.paper).width * 72 / 25.4 * 0.86 - 2 * 15 * 72 / 25.4
+    const breaks = coverTitleLineBreaks(title, Math.floor(innerWidthPt / titlePt))
+    const titleChars = Array.from(title.trim())
+    let titleOffset = 0
+    const titleSource = breaks.length
+      ? breaks
+        .map(size => {
+          const part = text(titleChars.slice(titleOffset, titleOffset + size).join(''))
+          titleOffset += size
+          return part
+        })
+        .join(' \\\n')
+      : text(title)
+    return `#block(width: 100%, height: 100%, fill: rgb("${design.background}"))[
+      #set par(justify: false, first-line-indent: 0em, leading: 0.36em, spacing: 0em)
+      #align(center + horizon)[
+        #block(width: 86%, height: 86.5%, stroke: 0.6pt + rgb("${design.foreground}"), inset: (left: 15mm, right: 15mm, top: 12mm, bottom: 7mm))[
+          #set align(left)
+          #v(0.38fr)
+          ${bar}
+          #v(3.5em)
+          #text(font: ${titleFont}, size: ${pt(titlePt)}, weight: "bold", fill: rgb("${design.foreground}"))[${titleSource}]
+          ${subtitle.trim() ? `#v(3.5em)\n#text(size: ${pt(settings.bodySizePt * (design.subtitleSizeEm ?? 1.2))}, fill: rgb("${design.muted}"))[${text(subtitle)}]` : ''}
+          #v(1fr)
+          ${foot}
+        ]
+      ]
+    ]`
+  }
+  if (style === 'monograph') return monographCoverSource(book, design, settings, titleFont)
+  if (style === 'collection') lines.push(`#line(length: 15mm, stroke: 0.7pt + rgb("${design.rule}"))\n#v(1.7em)`)
+  lines.push(`#text(font: ${titleFont}, size: ${pt(settings.bodySizePt * design.titleSizeEm)}, weight: "bold", fill: rgb("${design.foreground}"))[${text(title)}]`)
+  if (subtitle.trim()) lines.push(`#v(0.85em)\n#text(size: ${style === 'songting' ? 2 : 1.25}em, fill: rgb("${design.muted}"))[${text(subtitle)}]`)
+  if (author.trim()) {
+    const gap = style === 'songting' ? '3em' : '1.6em'
+    const size = style === 'fiction' ? 1.6 : style === 'songting' ? 1.5 : 1.1
+    lines.push(`#v(${gap})\n#text(size: ${size}em, fill: rgb("${design.foreground}"))[${text(author)}]`)
+  }
+  if (style === 'proceedings') lines.push(`#v(2em)\n#line(length: 100%, stroke: 0.75pt + rgb("${design.rule}"))`)
+  const block = `#align(${align})[${lines.join('\n')}]`
+  if (style === 'editorial') {
+    const strip = `#rect(width: 100%, height: 8mm, stroke: none, fill: rgb("${design.rule}"))`
+    return `#block(width: 100%, height: 100%)[
+      #set par(justify: false, first-line-indent: 0em, leading: 0.5em)
+      ${strip}
+      #v(19%)
+      #align(center)[#block(width: 86%, inset: (x: 1.15em, y: 1.25em),
+        stroke: (top: 0.7pt + rgb("${design.rule}"), bottom: 0.7pt + rgb("${design.rule}")))[${block}]]
+      #v(1fr)
+      ${strip}
+    ]`
+  }
+  const offset = style === 'proceedings' ? '20%' : style === 'collection' ? '28%' : ''
+  const width = '76%'
+  const body = offset
+    ? `#v(${offset})\n#align(center)[#block(width: ${width})[${block}]]`
+    : `#align(center + horizon)[#block(width: 76%)[${block}]]`
+  return `#block(width: 100%, height: 100%, fill: rgb("${design.background}"))[
+    #set par(justify: false, first-line-indent: 0em, leading: 0.53em)
+    ${body}
+]`
 }
 
-/**
- * The default cover as Typst content, not a bitmap.
- *
- * It reproduces the 1200×1800 design from `cover.ts` (the one EPUB still paints
- * onto a canvas) with the same projection the old `fit: "cover"` image used:
- * width fills the page and the vertical overflow is cropped evenly. Everything
- * stays a text or path object, so the page is vector at any print size and the
- * PDF editor can touch each line instead of one full-page image.
- */
-function vectorCoverSource(
-  book: WorkBookModel,
-  palette: CoverPalette,
-  settings: PdfExportSettings,
-): string {
-  const meta = book.meta
-  const paper = paperSizeMm(settings.paper)
-  const pageWidth = paper.width * PT_PER_MM
-  const pageHeight = paper.height * PT_PER_MM
-  const scale = Math.max(pageWidth / 1200, pageHeight / 1800)
-  const offsetY = (pageHeight - 1800 * scale) / 2
-  const x = (px: number) => px * scale
-  const y = (px: number) => px * scale + offsetY
-
-  const titleSize = x(92)
-  const subtitleSize = x(42)
-  const authorSize = x(46)
-  const titleTop = y(640) - titleSize * 0.8
-  const titleBottom = titleTop + titleSize * 1.26
-  const subtitle = meta.subtitle.trim()
-  const subtitleTop = y(774) - subtitleSize * 0.8
-  const subtitleBottom = subtitleTop + subtitleSize * 1.38
-  const lineY = y(subtitle ? 902 : 826)
-  const authorTop = y(subtitle ? 1002 : 926) - authorSize * 0.8
-
-  const lines = [
-    `#block(width: 100%, height: 100%, fill: rgb("${palette.background}"))[`,
-    `  #place(top + left, dx: ${pt(x(72))}, dy: ${pt(y(72))})[#block(width: ${pt(x(1056))}, height: ${pt(x(1656))}, stroke: ${pt(x(3))} + rgb("${palette.accent}"))]`,
-    `  #place(top + center, dy: ${pt(y(190) - x(30) * 0.8)})[#text(size: ${pt(x(30))}, weight: "medium", fill: rgb("${palette.accent}"))[大懒猫写作]]`,
-    `  #place(top + center, dy: ${pt(titleTop)})[`,
-    `    #block(width: ${pt(x(900))})[`,
-    `      #block(width: 100%)[`,
-    '        #set par(leading: 0.53em, justify: false, first-line-indent: 0em)',
-    `        #align(center)[#text(size: ${pt(titleSize)}, weight: "bold", fill: rgb("${palette.foreground}"))[${text(meta.title || '未命名内容')}]]`,
-    '      ]',
-  ]
-  if (subtitle) {
-    lines.push(
-      `      #v(${pt(subtitleTop - titleBottom)})`,
-      `      #align(center)[#text(size: ${pt(subtitleSize)}, fill: rgb("${palette.muted}"))[${text(subtitle)}]]`,
-    )
-  }
-  lines.push(
-    `      #v(${pt(lineY - (subtitle ? subtitleBottom : titleBottom))})`,
-    `      #align(center)[#line(length: ${pt(x(140))}, stroke: ${pt(x(2))} + rgb("${palette.accent}"))]`,
-  )
-  if (meta.author.trim()) {
-    lines.push(
-      `      #v(${pt(authorTop - lineY)})`,
-      `      #align(center)[#text(size: ${pt(authorSize)}, fill: rgb("${palette.foreground}"))[${text(meta.author)}]]`,
-    )
-  }
-  lines.push('    ]', '  ]', ']')
-  return lines.join('\n')
-}
-
-function titlePageSource(book: WorkBookModel, body: number): string {
+function titlePageSource(book: WorkBookModel, settings: PdfExportSettings): string {
+  const body = settings.bodySizePt
   const meta = book.meta
   const lines = [
     // Full-height block so the imprint can be pushed to the bottom edge with
@@ -948,11 +1277,88 @@ function chapterSource(
   chapter: BookChapter,
   chapterLevel: number,
   options: TypstRenderOptions,
+  settings: PdfExportSettings,
+  index: number,
+  language: string,
 ): string {
-  const heading = `#heading(level: ${chapterLevel}, outlined: true)[${text(chapter.title)}]`
+  const layout = BOOK_TEMPLATES[settings.templateId]
+  const { title, label } = bookChapterHeading(layout, chapter.title, index, language)
+  const heading = layout.chapterStyle === 'plain'
+    ? `#heading(level: ${chapterLevel}, outlined: true)[${text(title)}]`
+    : `#heading(level: ${chapterLevel}, outlined: true, supplement: metadata((${typstString(label)}, [${text(title)}])))[${text(chapter.title)}]`
+  const marker = layout.runningStyle ? `#metadata(${typstString(runningText(chapter.title))}) <book-chapter>` : ''
+  const end = layout.runningStyle === 'outer-folio' ? '#metadata(none) <book-chapter-end>' : ''
   const synopsis = chapter.synopsis ? chapterSynopsisSource(chapter.synopsis) : ''
   const body = renderDocTypst(chapter.doc as TypstJsonNode, options)
-  return [heading, synopsis, body].filter(Boolean).join('\n\n') + '\n'
+  return [marker, heading, synopsis, body, end].filter(Boolean).join('\n\n') + '\n'
+}
+
+function bookOutline(settings: PdfExportSettings, withVolumes: boolean): string {
+  const layout = BOOK_TEMPLATES[settings.templateId]
+  const { toc } = layout
+  const titleSize = pt(settings.bodySizePt * toc.titleSizeEm)
+  const entrySize = pt(settings.bodySizePt * toc.entrySizeEm)
+  const titleFont = pdfFontTuple([bookHeadingFont(layout), settings.bodyFont, 'Noto Emoji', BOOK_SERIF_FONT])
+  const band = toc.decoration === 'band'
+  const companion = bookTocCompanion(layout)
+  const title = `#text(font: ${titleFont}, size: ${titleSize}, weight: "bold", tracking: ${toc.titleTrackingEm}em, fill: ${band ? 'white' : `rgb("${layout.accent}")`})[${text(toc.title)}]`
+  if (toc.decoration === 'gallery') {
+    // 画廊式目录：顶部墨条 + 「目录 CONTENTS」+ 细线，卷/分类行整条浅底带并带左侧
+    // 色条，页码右对齐且不用点线引导。条目靠 `outline.entry` 的 `it.element.body`
+    // 与 `it.page()` 重排——Typst 0.13 的 entry 只有这两个可用字段。
+    const entryBlock = (inset: string, body: string, page: string, extra = '') =>
+      `block(width: 100%, ${extra}inset: (${inset}), {
+        grid(columns: (1fr, auto), column-gutter: 0.9em, ${body}, align(right)[#${page}])
+      })`
+    const bandBody = `text(weight: "bold", fill: rgb("${layout.accent}"))[#it.element.body]`
+    const bandPage = `text(weight: "bold", fill: rgb("${layout.accent}"))[#it.page()]`
+    const rowBody = `text(fill: rgb("${layout.foreground}"))[#it.element.body]`
+    const rowPage = `text(fill: rgb("${layout.muted}"))[#it.page()]`
+    const bandRow = entryBlock(
+      'left: 0.85em, right: 0.7em, top: 0.5em, bottom: 0.5em',
+      bandBody,
+      bandPage,
+      `fill: rgb("${BOOK_TOC_BAND_FILL}"), stroke: (left: 2.5pt + rgb("${layout.accent}")), below: 0.45em, `,
+    )
+    const plainRow = entryBlock('left: 1.9em, right: 0.7em, top: 0.42em, bottom: 0.42em', rowBody, rowPage)
+    return [
+      '#{',
+      `  set par(justify: false, first-line-indent: 0em, spacing: 0em, leading: 0.42em)`,
+      `  set text(font: ${titleFont}, size: ${entrySize})`,
+      `  block(width: 100%, below: ${pt(settings.bodySizePt * BOOK_TOC_TITLE_GAP_EM * 2)})[
+        #rect(width: 22mm, height: 4.4mm, fill: rgb("${layout.accent}"))
+        #v(1.5em)
+        #text(font: ${titleFont}, size: ${titleSize}, weight: "bold", fill: rgb("${layout.accent}"))[${text(toc.title)}]${companion
+          ? `#h(0.55em)#text(size: ${pt(settings.bodySizePt * toc.titleSizeEm * 0.4)}, tracking: 0.2em, fill: rgb("${layout.muted}"))[${companion}]`
+          : ''}
+        #v(0.75em)
+        #line(length: 100%, stroke: 0.6pt + rgb("${layout.rule}"))
+      ]`,
+      `  show outline.entry: it => ${withVolumes
+        ? `if it.level == 1 { ${bandRow} } else { ${plainRow} }`
+        : plainRow}`,
+      '  outline(title: none, depth: 2)',
+      '}',
+    ].join('\n')
+  }
+  const titleBlock = band
+    ? `#block(width: 100%, inset: (x: 0.8em, y: 0.55em), fill: rgb("${layout.accent}"))[${title}]`
+    : `#align(${toc.alignment})[${title}]${toc.decoration === 'none'
+      ? ''
+      : `\n#v(0.45em)\n#align(${toc.alignment})[#line(length: ${toc.decoration === 'short-rule' ? '22mm' : '100%'}, stroke: 0.65pt + rgb("${layout.rule}"))]`}`
+  return [
+    '#{',
+    `  set par(justify: false, first-line-indent: 0em, spacing: ${toc.entryGapEm}em, leading: 0.42em)`,
+    // The contents are set in the heading face, the same face the HTML and
+    // Word contents use, so the three exports agree.
+    `  set text(font: ${titleFont}, size: ${entrySize})`,
+    `  show outline.entry: set block(spacing: ${toc.entryGapEm}em)`,
+    `  show outline.entry.where(level: 1): set text(weight: "bold", fill: rgb("${layout.accent}"))`,
+    `  show outline.entry.where(level: 2): set text(fill: rgb("${layout.muted}"))`,
+    `  block(width: 100%, below: ${pt(settings.bodySizePt * BOOK_TOC_TITLE_GAP_EM)}, sticky: true)[${titleBlock}]`,
+    '  outline(title: none, depth: 2, indent: auto)',
+    '}',
+  ].join('\n')
 }
 
 export async function buildTypstBookSource(
@@ -962,11 +1368,22 @@ export async function buildTypstBookSource(
   if (book.chapters.length === 0) throw new Error(nt('export.errorNoExportableContent'))
   const withVolumes = book.options.includeVolumeTitles && book.volumes.length > 0
   const chapterLevel = withVolumes ? 2 : 1
-  const headingOffset = withVolumes ? 2 : 1
+  const headingOffset = chapterLevel
   const figureNumbers = collectTypstFigureNumbers(book)
+  const layout = BOOK_TEMPLATES[settings.templateId]
+  const measureHeightMm = Math.max(1, paperSizeMm(settings.paper).height - settings.marginsMm.top - settings.marginsMm.bottom)
   const renderOptions: TypstRenderOptions = {
+    chapterOutline: true,
+    bodyMode: layout.bodyMode,
+    layout,
     headingOffset,
-    contentWidthPt: input.contentWidthPt,
+    maxImageHeightPt: Math.min(
+      100 * PT_PER_MM,
+      measureHeightMm * PT_PER_MM * BOOK_FIGURE_MAX_PAGE_FRACTION,
+    ),
+    contentWidthPt: layout.bodyMode === 'columns'
+      ? (input.contentWidthPt - BOOK_COLUMN_GAP_MM * PT_PER_MM) / 2
+      : input.contentWidthPt,
     tableSizePt: Math.max(8.5, Math.round(settings.bodySizePt * 0.9 * 10) / 10),
     imageSrc: input.imageSrc,
     mermaidSrc: input.mermaidSrc,
@@ -977,8 +1394,9 @@ export async function buildTypstBookSource(
   const language = typstLanguage(book.meta.language)
   const indent = settings.firstLineIndentChars > 0 ? settings.firstLineIndentChars : 0
   const watermark = watermarkArg(settings)
-  const header = pageBandArg(settings.header, book.meta, 'header', input.branding)
-  const footer = pageBandArg(settings.footer, book.meta, 'footer')
+  const bands = bookPageBands(book, settings)
+  const header = pageBandArg(settings.header, book.meta, 'header', layout, input.branding)
+  const footer = pageBandArg(settings.footer, book.meta, 'footer', layout)
   // Front matter carries its own page settings; the band only appears there
   // when the user explicitly turns off the "hide on front matter" option.
   const frontPage = `#set page(${pageArgs([
@@ -992,10 +1410,10 @@ export async function buildTypstBookSource(
   const bodyPage = `#set page(${pageArgs([
     paperArg(settings),
     `margin: ${bodyMargin(settings)}`,
-    settings.preset === 'print' ? 'binding: left' : null,
+    settings.gutterMm > 0 || layout.bodyMode === 'marginalia' ? 'binding: left' : null,
     'numbering: none',
-    header,
-    footer,
+    bands.header || header,
+    bands.footer || footer,
     watermark ? `background: ${watermark}` : null,
   ])})`
 
@@ -1005,9 +1423,10 @@ export async function buildTypstBookSource(
     frontPage,
     // "Noto Emoji" is the fallback for icons: without it every emoji prints as
     // a tofu box, because the serif face has no emoji glyphs.
-    `#set text(font: ${pdfTextFont(settings)}, size: ${pt(settings.bodySizePt)}, hyphenate: true, lang: ${typstString(language.lang)}${language.region ? `, region: ${typstString(language.region)}` : ''})`,
+    `#set text(font: ${pdfTextFont(settings)}, size: ${pt(settings.bodySizePt)}, fill: rgb("${BOOK_TEMPLATES[settings.templateId].foreground}"), hyphenate: true, lang: ${typstString(language.lang)}${language.region ? `, region: ${typstString(language.region)}` : ''})`,
     `#set par(justify: ${settings.justify}, leading: ${metrics.leading}em, first-line-indent: (amount: ${indent}em, all: true), spacing: ${metrics.spacing}em)`,
-    listShows(),
+    `#show strong: set text(fill: rgb("${layout.accent}"))`,
+    listShows(layout),
     // `raw` does not pick a monospace face out of the body font stack; it has
     // to be shown explicitly or code prints in the serif body font. Typst also
     // shrinks a raw element to 0.8em by default, so 1.12em lands at ~0.9em of
@@ -1015,9 +1434,51 @@ export async function buildTypstBookSource(
     `#show raw: set text(font: ${pdfRawFont(settings)})`,
     '#show raw.where(block: true): set text(size: 1.12em)',
     '#show raw.where(block: false): set text(size: 1.12em)',
-    headingShows(settings),
+    headingShows(settings, chapterLevel, true),
+    chapterOpeningRule(settings, chapterLevel),
   ].join('\n')
 
+  // A custom page keeps its own paper margins; after a body page the next
+  // chapter must get the body page setup back, so the closing `#set` differs
+  // between a front-matter page and a page interleaved with the chapters.
+  const customPageSource = (page: FrontMatterPage, inBody: boolean): string => {
+    const imagePath = input.pagePaths?.get(page.id)
+    if (imagePath) {
+      return [
+        `#set page(${pageArgs([
+          paperArg(settings),
+          'margin: 0pt',
+          'numbering: none',
+          'header: none',
+          'footer: none',
+        ])})`,
+        `#image(${typstString(imagePath)}, width: 100%, height: 100%, fit: "cover")`,
+        inBody ? bodyPage : '#pagebreak()\n' + frontPage,
+      ].join('\n')
+    }
+    const paragraphs = page.content.split(/\r?\n/).map(line => line.trim()
+      ? `#par[${text(line)}]` : '#v(0.5em)').join('\n')
+    // Pages laid out in the designer carry their title inside the text boxes,
+    // so printing the title again would duplicate the first line.
+    const heading = page.textBoxes?.length ? '' : page.title.trim()
+    return [
+      `#set page(${pageArgs([
+        paperArg(settings),
+        `margin: ${frontMargin(settings)}`,
+        'numbering: none',
+        page.showHeader ? header : 'header: none',
+        page.showFooter ? footer : 'footer: none',
+      ])})`,
+      page.kind === 'blank' ? '#v(1pt)' : `#[
+#set text(font: ${pdfFontTuple([BOOK_SERIF_FONT, 'Noto Emoji'])}, size: 11pt, fill: rgb("#262626"))
+#set par(justify: false, first-line-indent: 0pt, leading: 0.65em, spacing: 0.55em)
+${heading ? `#text(size: 20pt, weight: "bold")[${text(heading)}]\n#v(1em)` : ''}
+${paragraphs || '#v(1pt)'}
+]`,
+      inBody ? bodyPage : '#pagebreak()\n' + frontPage,
+    ].join('\n')
+  }
+  const placement = pagePlacement(settings.frontMatterPages ?? [], book.chapters.map(chapter => chapter.id), settings.pageOrder)
   const front: string[] = []
   if (settings.includeCover) {
     front.push(
@@ -1029,18 +1490,13 @@ export async function buildTypstBookSource(
         watermark ? `background: ${watermark}` : null,
       ])})`,
       bookmarkAnchor(chapterLevel, '封面'),
-      coverSource(
-        book,
-        input.coverPath || null,
-        input.coverPalette ?? COVER_PALETTES.literary,
-        settings,
-      ),
+      coverSource(book, input.coverPath || null, settings),
       '#pagebreak()',
       frontPage,
     )
   }
   if (settings.includeTitlePage) {
-    front.push(bookmarkAnchor(chapterLevel, '扉页'), titlePageSource(book, settings.bodySizePt), '#pagebreak()')
+    front.push(bookmarkAnchor(chapterLevel, '扉页'), titlePageSource(book, settings), '#pagebreak()')
   }
   if (settings.includeCopyright) {
     front.push(bookmarkAnchor(chapterLevel, '版权信息'), copyrightPageSource(book, settings.bodySizePt), '#pagebreak()')
@@ -1048,10 +1504,14 @@ export async function buildTypstBookSource(
   if (input.includeSynopsis !== false && book.meta.description.trim()) {
     front.push(bookmarkAnchor(chapterLevel, '内容简介'), synopsisPageSource(book, settings.bodySizePt), '#pagebreak()')
   }
+  for (const page of placement.front) front.push(customPageSource(page, false))
   if (book.options.includeToc) {
+    if (settings.footer.enabled && (layout.cover.style === 'songting' || layout.cover.style === 'monograph')) {
+      front.push('#set page(footer: context align(center, text(size: 9pt, counter(page).display("i"))))', '#counter(page).update(1)')
+    }
     front.push(
-      bookmarkAnchor(chapterLevel, '目录'),
-      '#outline(title: [目录], depth: 2, indent: auto)',
+      bookmarkAnchor(chapterLevel, layout.toc.title),
+      bookOutline(settings, withVolumes),
       '#pagebreak()',
     )
   }
@@ -1065,7 +1525,7 @@ export async function buildTypstBookSource(
     const filePath = `/chapters/${pad(done + 1, 4)}.typ`
     chapterFiles.push({
       path: filePath,
-      source: chapterSource(chapter, chapterLevel, renderOptions),
+      source: chapterSource(chapter, chapterLevel, renderOptions, settings, done, book.meta.language),
     })
     bodyParts.push(`#include ${typstString(filePath.slice(1))}`)
     done += 1
@@ -1074,21 +1534,31 @@ export async function buildTypstBookSource(
       await new Promise<void>((resolve) => setTimeout(resolve, 0))
     }
   }
-  const walkVolume = async (node: VolumeNode): Promise<void> => {
-    if (withVolumes) {
-      bodyParts.push(`#v(30%)\n#heading(level: 1, outlined: true)[${text(node.volume.title)}]`)
+  for (const section of bookSections(book)) {
+    if (section.kind === 'volume') {
+      bodyParts.push(`#v(30%)\n#heading(level: 1, outlined: true)[${text(section.volume.title)}]`)
+    } else {
+      for (const page of placement.before.get(section.chapter.id) ?? []) bodyParts.push(customPageSource(page, true))
+      await addChapter(section.chapter)
     }
-    for (const chapter of node.volume.chapters) await addChapter(chapter)
-    for (const child of node.children) await walkVolume(child)
   }
-
-  for (const chapter of book.rootChapters) await addChapter(chapter)
-  for (const node of volumeTree(book.volumes)) await walkVolume(node)
+  for (const page of placement.end) bodyParts.push(customPageSource(page, true))
   if (bodyParts.length === 0) throw new Error(nt('export.errorNoExportableContent'))
   throwIfAborted(input.signal)
 
   const separator = settings.chapterStart === 'recto' ? '#pagebreak(to: "odd")' : '#pagebreak()'
-  const body = [bodyPage, '#counter(page).update(1)', bodyParts.join(`\n${separator}\n`)].join('\n')
+  const blankPage = `#set page(${pageArgs([
+    paperArg(settings),
+    `margin: ${bodyMargin(settings)}`,
+    settings.gutterMm > 0 || layout.bodyMode === 'marginalia' ? 'binding: left' : null,
+    'numbering: none',
+    'header: none',
+    'footer: none',
+  ])})`
+  const firstPage = settings.chapterStart === 'recto' && front.length
+    ? `${blankPage}\n#pagebreak(to: "odd", weak: true)\n${bodyPage}`
+    : ''
+  const body = [bodyPage, firstPage, '#counter(page).update(1)', bodyParts.join(`\n${separator}\n`)].filter(Boolean).join('\n')
   const main = [meta, front.join('\n'), body].filter(Boolean).join('\n\n') + '\n'
   return { main, chapters: chapterFiles }
 }
@@ -1115,6 +1585,7 @@ export interface BuildTypstChapterSourceInput {
  */
 export function buildTypstChapterSource(input: BuildTypstChapterSourceInput): string {
   const { settings, doc } = input
+  const layout = BOOK_TEMPLATES[settings.templateId]
   // The chapter shell has no book metadata, so band tokens resolve against the
   // chapter title; `{author}` and friends stay empty rather than leak "undefined".
   const bandMeta: BookMetadata = {
@@ -1148,14 +1619,14 @@ export function buildTypstChapterSource(input: BuildTypstChapterSourceInput): st
       paperArg(settings),
       `margin: ${bodyMargin(settings)}`,
       'numbering: none',
-      pageBandArg(settings.header, bandMeta, 'header', input.branding),
-      pageBandArg(settings.footer, bandMeta, 'footer'),
+      pageBandArg(settings.header, bandMeta, 'header', layout, input.branding),
+      pageBandArg(settings.footer, bandMeta, 'footer', layout),
       watermark ? `background: ${watermark}` : null,
     ])})`,
     // "Noto Emoji" 兜底图标：正文里的 emoji 在衬线字里没有字形，不兜底就是豆腐块。
     `#set text(font: ${pdfTextFont(settings)}, size: ${pt(settings.bodySizePt)}, hyphenate: true, lang: "zh", region: "cn")`,
     `#set par(justify: ${settings.justify}, leading: ${metrics.leading}em, first-line-indent: (amount: ${indent}em, all: true), spacing: ${metrics.spacing}em)`,
-    listShows(),
+    listShows(layout),
     // `raw` 不会自己从正文字体栈里挑等宽字体，必须显式 show 一次；1.12em 是为了
     // 抵消 Typst 给 raw 默认的 0.8 倍缩字。
     `#show raw: set text(font: ${pdfRawFont(settings)})`,

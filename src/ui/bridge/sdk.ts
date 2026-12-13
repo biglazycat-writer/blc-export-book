@@ -7,6 +7,6 @@ export function getSDK() { if (!api) throw new Error('插件页面尚未连接')
 export function getSession() { if (!session) throw new Error('插件页面尚未连接'); return session; }
 export function workspaceTarget() {
   const {workspaceId,workspaceSession}=getSession().context;
-  if (!workspaceId || !workspaceSession) throw new Error('请先打开工作区，再打开排版导出插件');
+  if (!workspaceId || !workspaceSession) throw new Error('请先打开工作区，再打开大懒猫写作书籍制作插件');
   return {workspaceId,workspaceSession};
 }

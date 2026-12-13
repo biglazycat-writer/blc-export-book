@@ -16,6 +16,8 @@ export interface PreviewPaper {
 }
 
 interface TypesetPreviewProps {
+  approximate?: boolean
+  wholeBook?: boolean
   bytes: Uint8Array | null
   busy: boolean
   stage: string
@@ -138,7 +140,7 @@ function drawRuler(
  * (100% = whole page visible), so changing the window or the paper never leaves
  * the studio showing a page that needs scrolling just to see its edges.
  */
-export function TypesetPreview({ bytes, busy, stage, error, paper }: TypesetPreviewProps) {
+export function TypesetPreview({ bytes, busy, stage, error, paper, approximate, wholeBook }: TypesetPreviewProps) {
   const { t } = useTranslation('novels')
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
   const [pageNumber, setPageNumber] = useState(1)
@@ -269,7 +271,7 @@ export function TypesetPreview({ bytes, busy, stage, error, paper }: TypesetPrev
     <section className="typesetPreviewPane">
       <div className="typesetPreviewBar">
         <div className="typesetPreviewHeading">
-          <span className="typesetPreviewTitle">{t('typeset.preview.title')}</span>
+          <span className="typesetPreviewTitle">{t(approximate ? 'typeset.templates.wordPreview' : wholeBook ? 'typeset.preview.fullBook' : 'typeset.templates.chapterPreview')}</span>
           <span className="typesetPaperMeta">
             {paper.name} · {paper.widthMm} × {paper.heightMm} mm
           </span>
@@ -289,11 +291,32 @@ export function TypesetPreview({ bytes, busy, stage, error, paper }: TypesetPrev
           >
             <ChevronLeft size={15} />
           </button>
-          <span className="typesetPageLabel">
-            {total > 0
-              ? t('typeset.preview.pageOf', { page: pageNumber, total })
-              : t('typeset.preview.noPage')}
-          </span>
+          {wholeBook && total > 0 ? (
+            <label className="typesetPageLabel typesetPageJump">
+              <input
+                className="lbInput"
+                aria-label={t('typeset.preview.pageNumber')}
+                key={pageNumber}
+                type="number"
+                min={1}
+                max={total}
+                defaultValue={pageNumber}
+                onBlur={event => {
+                  const next = event.currentTarget.valueAsNumber
+                  if (Number.isFinite(next)) changePage(Math.round(next))
+                  event.currentTarget.value = String(Number.isFinite(next) ? Math.max(1, Math.min(total, Math.round(next))) : pageNumber)
+                }}
+                onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }}
+              />
+              <span>/ {total}</span>
+            </label>
+          ) : (
+            <span className="typesetPageLabel">
+              {total > 0
+                ? t('typeset.preview.pageOf', { page: pageNumber, total })
+                : t('typeset.preview.noPage')}
+            </span>
+          )}
           <button
             type="button"
             className="typesetIconButton"

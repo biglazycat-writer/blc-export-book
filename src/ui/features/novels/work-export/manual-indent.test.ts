@@ -4,6 +4,7 @@ import { buildEpubBook } from './epub-book'
 import { buildDocxBook } from './docx-book'
 import { buildWorkBook } from './manuscript'
 import { createDefaultWorkExportSettings } from './presets'
+import { resolveDocxSettings, resolveEpubSettings } from './book-templates'
 import type { WorkExportManuscript } from '../../../types/models'
 
 const wrap = (content: unknown[]) =>
@@ -43,7 +44,7 @@ describe('the manual indent is gone from every format', () => {
     })
     const blob = await buildEpubBook({
       book,
-      settings: settings.epub,
+      settings: resolveEpubSettings(settings),
       assets: { images: new Map(), mermaid: new Map() },
     })
     const zip = await JSZip.loadAsync(Buffer.from(await blob.arrayBuffer()))
@@ -63,7 +64,7 @@ describe('the manual indent is gone from every format', () => {
     })
     const blob = await buildDocxBook({
       book,
-      settings: settings.docx,
+      settings: resolveDocxSettings(settings),
       assets: { images: new Map(), mermaid: new Map(), formulas: new Map() },
     })
     const zip = await JSZip.loadAsync(Buffer.from(await blob.arrayBuffer()))

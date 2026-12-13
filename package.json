@@ -3,7 +3,7 @@
   "version": "0.1.6",
   "private": true,
   "type": "module",
-  "description": "大懒猫写作排版导出插件",
+  "description": "大懒猫写作书籍制作插件",
   "engines": {
     "node": ">=22.23.3 <23.0.0",
     "biglazycat": ">=0.4.10"
@@ -19,6 +19,7 @@
   "devDependencies": {
     "@expo-google-fonts/noto-emoji": "0.4.8",
     "@expo-google-fonts/noto-sans-mono": "0.4.2",
+    "@expo-google-fonts/noto-sans-sc": "0.4.4",
     "@expo-google-fonts/noto-serif-sc": "0.4.4",
     "@iconify-json/tabler": "1.2.42",
     "@myriaddreamin/typst-ts-web-compiler": "0.7.0",
@@ -66,8 +67,8 @@
   "biglazycat": {
     "apiVersion": 1,
     "minimumApiRevision": 7,
-    "displayName": "排版导出",
-    "description": "单篇导出 PDF、Word、HTML、PNG，制作 EPUB、PDF、Word 书籍。内置离线排版引擎与字体。",
+    "displayName": "大懒猫写作书籍制作",
+    "description": "大懒猫写作书籍制作插件，选择文件夹或单篇文章导出 EPUB、PDF、Word、HTML 书籍，支持章节排序、封面与目录。内置离线排版引擎与字体。",
     "main": "dist/main.js",
     "mainView": "main",
     "platforms": [
@@ -88,21 +89,19 @@
           "externalEffect": false
         },
         {
-          "id": "export.article",
-          "title": "排版导出",
+          "id": "export.book",
+          "title": "大懒猫写作制作书籍",
           "contexts": [
-            "editor.document"
+            "workspace"
           ],
           "aiCallable": true,
           "externalEffect": false
         },
         {
-          "id": "export.book",
-          "title": "排版导出",
-          "contexts": [
-            "workspace"
-          ],
-          "aiCallable": true,
+          "id": "pdf.compile",
+          "title": "pdf.compile",
+          "visibility": "internal",
+          "aiCallable": false,
           "externalEffect": false
         },
         {
@@ -115,6 +114,20 @@
         {
           "id": "save.chunk",
           "title": "save.chunk",
+          "visibility": "internal",
+          "aiCallable": false,
+          "externalEffect": true
+        },
+        {
+          "id": "save.keepAlive",
+          "title": "save.keepAlive",
+          "visibility": "internal",
+          "aiCallable": false,
+          "externalEffect": false
+        },
+        {
+          "id": "save.prepare",
+          "title": "save.prepare",
           "visibility": "internal",
           "aiCallable": false,
           "externalEffect": true
@@ -137,7 +150,7 @@
       "views": [
         {
           "id": "main",
-          "title": "排版导出",
+          "title": "大懒猫写作书籍制作",
           "entry": "dist/ui/index.html",
           "defaultLocation": "tab",
           "route": "/main",
@@ -148,14 +161,8 @@
       "features": [
         {
           "id": "export",
-          "title": "排版导出",
+          "title": "大懒猫写作制作书籍",
           "actions": {
-            "toolbar": {
-              "command": "export.article"
-            },
-            "editor": {
-              "command": "export.article"
-            },
             "resource": {
               "command": "export.book"
             },
@@ -164,8 +171,6 @@
             }
           },
           "defaults": [
-            "editor",
-            "toolbar",
             "resource"
           ]
         }

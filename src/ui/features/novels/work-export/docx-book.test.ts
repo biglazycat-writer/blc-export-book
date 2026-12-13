@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 import type { WorkExportManuscript } from '../../../types/models'
 import { buildDocxBook } from './docx-book'
 import { buildWorkBook } from './manuscript'
-import { applyDocxPreset } from './presets'
+import { createDefaultWorkExportSettings } from './presets'
+import { bookHeadingFont, BOOK_TEMPLATES, resolveDocxSettings } from './book-templates'
 import { createPageFooter, createPageHeader } from './page-band'
 import type {
   BookAssets,
@@ -13,6 +14,7 @@ import type {
   WorkExportCommonSettings,
   WorkExportContentSettings,
 } from './types'
+import { docxImageBox } from '../../../lib/image-size'
 
 const PNG_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0])
 
@@ -37,11 +39,6 @@ function content(): WorkExportContentSettings {
     scopeType: 'all',
     chapterIds: [],
     chapterOrder: [],
-    includeSynopsis: true,
-    includeVolumeTitles: true,
-    includeChapterSynopsis: true,
-    includeToc: true,
-    skipEmpty: false,
   }
 }
 
@@ -63,7 +60,8 @@ function docJson(...blocks: unknown[]) {
 
 function manuscript(): WorkExportManuscript {
   const firstDoc = docJson(
-    heading(1, '章内标题'),
+    heading(1, '第一章'),
+    heading(2, '章内标题'),
     paragraph(text('第一章正文。')),
     {
       type: 'paragraph',
@@ -120,7 +118,7 @@ function manuscript(): WorkExportManuscript {
 }
 
 function book(): WorkBookModel {
-  return buildWorkBook({ manuscript: manuscript(), common: common(), content: content() })
+  return buildWorkBook({ manuscript: manuscript(), common: common(), content: content(), options: { includeVolumeTitles: true, includeChapterSynopsis: true, includeToc: true } })
 }
 
 function imageAsset(fileName: string, width = 320, height = 200): ExportAsset {
@@ -159,10 +157,45 @@ function joined(files: Record<string, string>, pattern: RegExp): string {
 }
 
 function docxSettings(overrides: Partial<DocxExportSettings> = {}): DocxExportSettings {
-  return { ...applyDocxPreset('manuscript'), ...overrides }
+  return {
+    ...resolveDocxSettings(createDefaultWorkExportSettings({ title: '样书' })),
+    paper: 'a5',
+    marginsMm: { top: 20, bottom: 20, left: 19, right: 19 },
+    includeTitlePage: true,
+    includeCopyright: true,
+    includeSynopsis: true,
+    frontMatterPages: [],
+    ...overrides,
+  }
 }
 
 describe('buildDocxBook', () => {
+  it('scales tall images to the book page measure without changing aspect ratio', () => {
+    const natural = docxImageBox({ intrinsic: { width: 600, height: 1600 }, limit: 520 })
+    const bounded = docxImageBox({ intrinsic: { width: 600, height: 1600 }, limit: 520, maxHeight: 300 })
+    expect(natural).toEqual({ width: 520, height: 1387 })
+    expect(bounded).toEqual({ width: 113, height: 301 })
+    expect(bounded.width / bounded.height).toBeCloseTo(600 / 1600, 2)
+  })
+
+  it.each(['songting-book', 'neat-book', 'bookly-modern', 'tufte-book'] as const)(
+    'uses the %s theme font and accent in the Word table of contents',
+    async (templateId) => {
+      const settings = docxSettings({ templateId, includeTitlePage: false, includeCopyright: false, includeSynopsis: false })
+      const blob = await buildDocxBook({ book: book(), settings, assets: assets() })
+      const { files } = await unpack(blob)
+      const document = files['word/document.xml'] || ''
+      const styles = files['word/styles.xml'] || ''
+      const layout = BOOK_TEMPLATES[templateId]
+      expect(styles).toContain(`w:ascii="${bookHeadingFont(layout)}"`)
+      expect(styles.toLowerCase()).toContain(`w:val="${layout.accent.slice(1).toLowerCase()}"`)
+      expect(styles.toLowerCase()).toContain(`w:val="${layout.muted.slice(1).toLowerCase()}"`)
+      expect(document).toContain(layout.toc.title)
+      expect(document).toContain('<w:pStyle w:val="TOC1"/>')
+      expect(document).toContain('<w:pStyle w:val="TOC2"/>')
+    },
+  )
+
   it('writes front matter, a filled table of contents, metadata and section page settings', async () => {
     const blob = await buildDocxBook({ book: book(), settings: docxSettings(), assets: assets() })
     const { files } = await unpack(blob)
@@ -179,8 +212,8 @@ describe('buildDocxBook', () => {
     expect(document).toContain('内容简介')
     expect(document).toContain('测试出版社')
     expect(document).toContain('9780306406157')
-    expect(document).toContain('<w:pgSz w:w="11906" w:h="16838"')
-    expect(document).toContain('<w:pgMar w:top="1417"')
+    expect(document).toContain('<w:pgSz w:w="8391" w:h="11906"')
+    expect(document).toContain('<w:pgMar w:top="1134"')
     expect(document).toContain('<w:pgNumType w:start="1"')
     expect(document.match(/<w:sectPr/g)?.length).toBe(2)
 
@@ -264,6 +297,37 @@ describe('buildDocxBook', () => {
     expect(media.length).toBeGreaterThanOrEqual(4)
   })
 
+  it('places consecutive Word images in a borderless two-column grid', async () => {
+    const source = book()
+    source.chapters[0].doc = docJson(
+      { type: 'image', attrs: { src: 'asset://one', caption: '左图' } },
+      { type: 'image', attrs: { src: 'asset://two', caption: '右图' } },
+      paragraph(text('图片后的正文。')),
+    )
+    const first = imageAsset('one.png')
+    const second = imageAsset('two.png')
+    const blob = await buildDocxBook({
+      book: source,
+      settings: docxSettings({ includeToc: false }),
+      assets: {
+        images: new Map([
+          ['asset://one', first],
+          ['asset://two', second],
+        ]),
+        mermaid: new Map(),
+        formulas: new Map(),
+        all: [first, second],
+        warnings: [],
+      },
+    })
+    const { files } = await unpack(blob)
+    const document = files['word/document.xml'] || ''
+    expect(document).toMatch(
+      /<w:tbl>[\s\S]*?<w:gridCol[^>]*\/>[\s\S]*?<w:gridCol[^>]*\/>[\s\S]*?<w:drawing>[\s\S]*?<w:drawing>[\s\S]*?<\/w:tbl>/,
+    )
+    expect(document).toContain('图片后的正文。')
+  })
+
   it('keeps readable LaTeX when no formula image was prepared', async () => {
     const emptyAssets: BookAssets = {
       images: new Map(),
@@ -284,6 +348,7 @@ describe('buildDocxBook', () => {
       book: plain,
       settings: docxSettings({
         includeToc: false,
+        includeCover: false,
         includeTitlePage: false,
         includeCopyright: false,
         footer: createPageFooter(false),

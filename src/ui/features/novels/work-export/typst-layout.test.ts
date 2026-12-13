@@ -5,6 +5,8 @@ import { PDFDocument, PDFDict, PDFName } from 'pdf-lib'
 import { buildTypstBookSource, typstContentWidthPt } from './typst-source'
 import { buildWorkBook } from './manuscript'
 import { createDefaultWorkExportSettings } from './presets'
+import { resolvePdfSettings } from './book-templates'
+import { createPageHeader } from './page-band'
 import type { WorkExportManuscript } from '../../../types/models'
 import type { PdfExportSettings } from './types'
 
@@ -17,6 +19,7 @@ import type { PdfExportSettings } from './types'
 
 const require_ = createRequire(import.meta.url)
 const font = (rel: string) => new Uint8Array(readFileSync(require_.resolve(rel)))
+const projectFile = (rel: string) => new Uint8Array(readFileSync(new URL(`../../../../../${rel}`, import.meta.url)))
 
 const BODY_SIZE = 10.5
 const LINE_SPACING = 1.7
@@ -26,6 +29,7 @@ const PITCH = BODY_SIZE * LINE_SPACING
 async function compilePdf(
   main: string,
   chapters: readonly { path: string; source: string }[],
+  shadows: readonly { path: string; bytes: Uint8Array }[] = [],
 ): Promise<Uint8Array> {
   const { createTypstCompiler, loadFonts } = await import('@myriaddreamin/typst.ts')
   const { CompileFormatEnum } = await import('@myriaddreamin/typst.ts/compiler')
@@ -37,12 +41,16 @@ async function compilePdf(
   const compiler = createTypstCompiler()
   await compiler.init({
     beforeBuild: [
-      // The same four faces the app loads; a face missing here prints tofu and
-      // the assertions below would pass against a broken export.
+      // The same faces the app loads; a face missing here prints tofu and the
+      // assertions below would pass against a broken export.
       loadFonts(
         [
           font('@expo-google-fonts/noto-serif-sc/400Regular/NotoSerifSC_400Regular.ttf'),
           font('@expo-google-fonts/noto-serif-sc/700Bold/NotoSerifSC_700Bold.ttf'),
+          projectFile('assets/fonts/typesetting/NotoSansSC-Bold-Subset.ttf'),
+          projectFile('assets/fonts/typesetting/LXGWWenKai-Regular.ttf'),
+          projectFile('assets/fonts/typesetting/LXGWWenKai-Medium.ttf'),
+          projectFile('assets/fonts/typesetting/SmileySans-Oblique.ttf'),
           font('@expo-google-fonts/noto-emoji/400Regular/NotoEmoji_400Regular.ttf'),
           font('@expo-google-fonts/noto-sans-mono/400Regular/NotoSansMono_400Regular.ttf'),
         ],
@@ -53,6 +61,7 @@ async function compilePdf(
   })
   compiler.addSource('/main.typ', main)
   for (const chapter of chapters) compiler.addSource(chapter.path, chapter.source)
+  for (const asset of shadows) compiler.mapShadow(asset.path, asset.bytes)
   const result = await compiler.compile({
     mainFilePath: '/main.typ',
     format: CompileFormatEnum.pdf,
@@ -129,6 +138,61 @@ async function textItems(pdf: Uint8Array): Promise<{ text: string; x0: number; x
   }
   await loading.destroy()
   return items
+}
+
+/** Every text run with its page and baseline, without merging rows. */
+async function positionedItems(
+  pdf: Uint8Array,
+): Promise<{ page: number; text: string; x0: number; x1: number; baseline: number }[]> {
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const loading = pdfjs.getDocument({ data: pdf.slice(), useSystemFonts: false, disableFontFace: true })
+  const document = await loading.promise
+  const items: { page: number; text: string; x0: number; x1: number; baseline: number }[] = []
+  for (let index = 1; index <= document.numPages; index += 1) {
+    const content = await (await document.getPage(index)).getTextContent()
+    for (const item of content.items) {
+      if (!('str' in item) || !item.str.trim()) continue
+      const x = item.transform[4]
+      items.push({
+        page: index,
+        text: item.str,
+        x0: x,
+        x1: x + item.width,
+        baseline: item.transform[5],
+      })
+    }
+  }
+  await loading.destroy()
+  return items
+}
+
+/**
+ * Wide horizontal strokes per page — the rules a theme prints under a chapter
+ * title or a running header. A rule is a path whose bounding box is wide and
+ * flat, so the operator list alone answers whether a page carries one.
+ */
+async function wideRules(pdf: Uint8Array): Promise<number[]> {
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const loading = pdfjs.getDocument({ data: pdf.slice(), useSystemFonts: false, disableFontFace: true })
+  const document = await loading.promise
+  const counts: number[] = []
+  for (let index = 1; index <= document.numPages; index += 1) {
+    const page = await document.getPage(index)
+    const ops = await page.getOperatorList()
+    let count = 0
+    for (let i = 0; i < ops.fnArray.length; i += 1) {
+      if (ops.fnArray[i] !== pdfjs.OPS.constructPath) continue
+      const args = ops.argsArray[i] as unknown[]
+      // addOp(constructPath, [op, [pathBuffer], minMax]) — minMax is the path's
+      // bounding box, which is all this needs.
+      const box = args[2] as number[] | undefined
+      if (!box || box.length < 4) continue
+      if (Math.abs(box[2] - box[0]) > 200 && Math.abs(box[3] - box[1]) < 1.5) count += 1
+    }
+    counts.push(count)
+  }
+  await loading.destroy()
+  return counts
 }
 
 /** Printed font size of every text run, in document order. */
@@ -252,7 +316,12 @@ const EVERY_BLOCK: unknown[] = [
   ...POEM,
 ]
 
-function manuscriptOf(content: readonly unknown[], withVolume: boolean, title = '西游记'): WorkExportManuscript {
+function manuscriptOf(
+  content: readonly unknown[],
+  withVolume: boolean,
+  title = '西游记',
+  chapterTitle = '第一回　灵根育孕源流出',
+): WorkExportManuscript {
   return {
     novel_id: 'novel-1',
     title,
@@ -266,7 +335,7 @@ function manuscriptOf(content: readonly unknown[], withVolume: boolean, title = 
       {
         id: 'c1',
         volume_path: withVolume ? 'v1' : '',
-        title: '第一回　灵根育孕源流出',
+        title: chapterTitle,
         synopsis: '',
         content: wrapper(content),
         word_count: 50,
@@ -292,23 +361,38 @@ async function renderPdf(
   withVolume = false,
   title = '西游记',
   pdf: Partial<PdfExportSettings> = {},
+  images: {
+    imageSrc?: (src: string) => { path: string; width: number; height: number } | null
+    shadows?: { path: string; bytes: Uint8Array }[]
+    chapterTitle?: string
+  } = {},
 ): Promise<Uint8Array> {
   const settings = createDefaultWorkExportSettings({ title })
   const book = buildWorkBook({
-    manuscript: manuscriptOf(content, withVolume, title),
+    manuscript: manuscriptOf(content, withVolume, title, images.chapterTitle),
     common: settings.common,
     content: settings.content,
   })
-  const pdfSettings = { ...settings.pdf, includeCover: false, ...pdf }
+  const pdfSettings: PdfExportSettings = {
+    // Resolve the template's own paper and margins before applying overrides.
+    ...resolvePdfSettings({ ...settings, templateId: pdf.templateId ?? settings.templateId }),
+    paper: 'a5',
+    marginsMm: { top: 20, bottom: 20, inside: 19, outside: 19 },
+    bodySizePt: BODY_SIZE,
+    lineSpacing: LINE_SPACING,
+    header: createPageHeader(true, { center: '{title}', separator: 'none' }),
+    includeCover: false,
+    ...pdf,
+  }
   const source = await buildTypstBookSource({
     book,
     settings: pdfSettings,
     contentWidthPt: typstContentWidthPt(pdfSettings),
-    imageSrc: () => null,
+    imageSrc: images.imageSrc ?? (() => null),
     mermaidSrc: () => null,
     formulaSrc: () => null,
   })
-  return compilePdf(source.main, source.chapters)
+  return compilePdf(source.main, source.chapters, images.shadows)
 }
 
 async function renderLines(content: readonly unknown[], withVolume = false): Promise<TextLine[]> {
@@ -425,4 +509,175 @@ describe('pdf prose layout', () => {
       expect(entry.size).toBeLessThan(BODY_SIZE)
     }
   }, 180_000)
+})
+
+describe('book theme layout', () => {
+  const PT_PER_MM = 72 / 25.4
+  /** A valid 1×1 PNG; Typst scales it to the size reported by `imageSrc`. */
+  const PIXEL_PNG = Uint8Array.from(
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    ),
+  )
+
+  it.each(['neat-book', 'bookly-modern'] as const)('fits both long running headers on one line in %s', async templateId => {
+    const bookTitle = '河岸调查与沿线村落在不同季节的变化和长期趋势记录汇编'
+    const chapterTitle = '第一章 沿岸步道、旧渡口与枯水季水位标记的连续观察记录'
+    const settings = createDefaultWorkExportSettings({ title: bookTitle })
+    const resolved = resolvePdfSettings({ ...settings, templateId })
+    const pdf = await renderPdf(
+      [heading(chapterTitle, 1), paragraph('本章记录了河湾和旧渡口的变化。')],
+      false,
+      bookTitle,
+      {
+        templateId,
+        paper: resolved.paper,
+        marginsMm: resolved.marginsMm,
+        includeCover: false,
+      },
+      { chapterTitle: '文稿文件名.md' },
+    )
+    const items = await positionedItems(pdf)
+    const size = (await PDFDocument.load(pdf)).getPage(0).getSize()
+    const running = items.filter(
+      item => item.baseline > size.height - resolved.marginsMm.top * PT_PER_MM,
+    )
+    const openingPage = running[0]?.page
+    const headerItems = running.filter(item => item.page === openingPage).sort((a, b) => a.x0 - b.x0)
+    const header = headerItems.map(item => item.text).join('').replace(/\s+/g, '')
+    expect(header).toBe(`${bookTitle}${chapterTitle}`.replace(/\s+/g, ''))
+    const baselines = headerItems.map(item => item.baseline)
+    expect(Math.max(...baselines) - Math.min(...baselines)).toBeLessThan(3)
+    expect(headerItems[0].x0).toBeGreaterThanOrEqual(resolved.marginsMm.inside * PT_PER_MM - 1)
+    expect(headerItems.at(-1)!.x1).toBeLessThanOrEqual(size.width - resolved.marginsMm.outside * PT_PER_MM + 1)
+    expect(items.map(item => item.text).join('')).not.toContain('文稿文件名.md')
+  }, 240_000)
+
+  it('fills both columns on every page of the two-column body', async () => {
+    const settings = createDefaultWorkExportSettings({ title: '沿河调查' })
+    const resolved = resolvePdfSettings({ ...settings, templateId: 'charged-ieee' })
+    const records = Array.from({ length: 140 }, (_, index) => paragraph(
+      `记录${String(index).padStart(2, '0')}：河流从山谷里缓慢流出，沿岸的步道在晨雾中显出轮廓，水位标记被一次次冲刷。`,
+    ))
+    const pdf = await renderPdf(records, false, '沿河调查', {
+      templateId: 'charged-ieee',
+      paper: resolved.paper,
+      marginsMm: resolved.marginsMm,
+    })
+    const items = await positionedItems(pdf)
+    const size = (await PDFDocument.load(pdf)).getPage(0).getSize()
+    const top = size.height - resolved.marginsMm.top * PT_PER_MM
+    const bottom = resolved.marginsMm.bottom * PT_PER_MM
+    const bodyItems = items.filter((item) => item.baseline < top && item.baseline > bottom)
+    const recordPages = [...new Set(
+      bodyItems.filter((item) => /记录\s*\d{2}/u.test(item.text)).map((item) => item.page),
+    )]
+    expect(recordPages.length).toBeGreaterThan(2)
+    // The final page of a chapter may end mid-column; every page before it
+    // must show text on both sides of the gutter.
+    for (const page of recordPages.slice(0, -1)) {
+      const pageItems = bodyItems.filter((item) => item.page === page)
+      expect(pageItems.some((item) => (item.x0 + item.x1) / 2 < size.width / 2)).toBe(true)
+      expect(pageItems.some((item) => (item.x0 + item.x1) / 2 > size.width / 2)).toBe(true)
+    }
+  }, 240_000)
+
+  it('places Tufte margin notes in alternating outer margins', async () => {
+    const settings = createDefaultWorkExportSettings({ title: '河岸手记' })
+    const resolved = resolvePdfSettings({ ...settings, templateId: 'tufte-book' })
+    const body = (count: number, label: string) => Array.from({ length: count }, () =>
+      paragraph(`${label}河流从山谷里缓慢流出，沿岸的步道在晨雾中显出轮廓，水位标记被一次次冲刷。`),
+    )
+    const content = [
+      ...body(16, '上游。'),
+      { type: 'image', attrs: { src: 'pic', alt: '河岸', caption: '边注一：沿岸步道与水位标记。' } },
+      { type: 'pageBreak' },
+      ...body(30, '中游。'),
+      { type: 'image', attrs: { src: 'pic', alt: '河湾', caption: '边注二：旧渡口的石阶。' } },
+      ...body(30, '下游。'),
+    ]
+    const pdf = await renderPdf(content, false, '河岸手记', {
+      templateId: 'tufte-book',
+      paper: resolved.paper,
+      marginsMm: resolved.marginsMm,
+    }, {
+      imageSrc: (src) => (src === 'pic' ? { path: '/assets/pic.png', width: 640, height: 400 } : null),
+      shadows: [{ path: '/assets/pic.png', bytes: PIXEL_PNG }],
+    })
+    const items = await positionedItems(pdf)
+    const size = (await PDFDocument.load(pdf)).getPage(0).getSize()
+    const notes = items.filter((item) => /边注[一二]/u.test(item.text))
+    expect(notes).toHaveLength(2)
+    expect(notes[0].page).not.toBe(notes[1].page)
+    for (const note of notes) {
+      if (note.page % 2 === 0) expect(note.x0).toBeLessThan(size.width * 0.38)
+      else expect(note.x0).toBeGreaterThan(size.width * 0.62)
+    }
+    const prose = items.find((item) => item.text.includes('上游。'))
+    expect(prose).toBeTruthy()
+    expect(prose!.x0).toBeLessThan(size.width * 0.4)
+  }, 240_000)
+
+  // 双栏资料 prints a rule under every chapter title. The contents title is a
+  // bookmark-only heading at the same level, so it collected that rule too and
+  // a stray line appeared between 目录 and the first entry.
+  it('keeps the chapter rule off the contents page', async () => {
+    const pdf = await renderPdf([paragraph('正文。')], true, '西游记', {
+      templateId: 'charged-ieee',
+      includeCover: false,
+      includeTitlePage: false,
+      includeCopyright: false,
+      includeSynopsis: false,
+    })
+    const lines = await textLines(pdf)
+    const contents = lines.find((line) => line.text.includes('目录'))
+    expect(contents).toBeTruthy()
+    const rules = await wideRules(pdf)
+    expect(rules[contents!.page - 1]).toBe(0)
+    // The chapters themselves still carry it.
+    expect(rules.some((count) => count > 0)).toBe(true)
+  }, 180_000)
+
+  it('embeds each theme face in the exported PDF', async () => {
+    const settings = createDefaultWorkExportSettings({ title: '河岸' })
+    for (const [templateId, expected] of [
+      ['tufte-book', 'LXGWWenKai'],
+      ['memoir-verse', 'LXGWWenKai'],
+      ['charged-ieee', 'NotoSansSC'],
+      ['bookly-modern', 'SmileySans'],
+    ] as const) {
+      const resolved = resolvePdfSettings({ ...settings, templateId })
+      const pdf = await renderPdf([heading('河岸', 2), paragraph('正文。')], false, '河岸', {
+        templateId,
+        paper: resolved.paper,
+        marginsMm: resolved.marginsMm,
+        includeCover: false,
+      })
+      const pages = await fontNames(pdf)
+      expect(pages.flat().some((name) => name.includes(expected))).toBe(true)
+    }
+  }, 300_000)
+
+  it('keeps the editorial folio tag on the right on every page', async () => {
+    const settings = createDefaultWorkExportSettings({ title: '山间的信' })
+    const resolved = resolvePdfSettings({ ...settings, templateId: 'bookly-modern' })
+    const content = Array.from({ length: 60 }, (_, index) => paragraph(
+      `第${index + 1}段：雨停以后，林间传来鸟鸣，她把未写完的信摊开在窗边。`,
+    ))
+    const pdf = await renderPdf(content, false, '山间的信', {
+      templateId: 'bookly-modern',
+      paper: resolved.paper,
+      marginsMm: resolved.marginsMm,
+      includeCover: false,
+    })
+    const items = await positionedItems(pdf)
+    const size = (await PDFDocument.load(pdf)).getPage(0).getSize()
+    const folios = items.filter((item) =>
+      // `positionedItems` keeps the PDF baseline, so the footer sits near 0.
+      item.baseline < 60 && /^\d+$/u.test(item.text.trim()),
+    )
+    expect(folios.length).toBeGreaterThan(2)
+    for (const folio of folios) expect(folio.x0).toBeGreaterThan(size.width * 0.6)
+  }, 240_000)
 })

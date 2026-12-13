@@ -6,6 +6,9 @@ import './i18n';
 import './app.css';
 import 'katex/dist/katex.min.css';
 
+// Canvas-drawn EPUB covers need the theme faces ready before they are painted.
+if ('fonts' in document) for (const face of ['400 16px "Noto Serif SC"','700 16px "Noto Serif SC"','700 16px "Noto Sans SC"','400 16px "LXGW WenKai"','500 16px "LXGW WenKai"','400 16px "Smiley Sans"']) void document.fonts.load(face).catch(()=>{});
+
 const root=document.getElementById('app')!;
 try {
   const sdk=await connect();
@@ -17,4 +20,4 @@ try {
   const {App}=await import('./App');
   flushSync(() => createRoot(root).render(<App/>));
   await sdk.ready();
-}catch(error){root.textContent=`排版导出加载失败：${error instanceof Error?error.message:String(error)}`;}
+}catch(error){root.textContent=`大懒猫写作书籍制作加载失败：${error instanceof Error?error.message:String(error)}`;}

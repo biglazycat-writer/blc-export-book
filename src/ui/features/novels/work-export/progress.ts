@@ -10,7 +10,7 @@ const STAGE_RANGES: Record<WorkExportStage, [number, number]> = {
   assets: [10, 25],
   chapters: [25, 75],
   compile: [75, 95],
-  save: [95, 100],
+  save: [95, 99],
 }
 
 export class WorkExportCancelledError extends Error {
@@ -26,7 +26,7 @@ export function throwIfAborted(signal?: AbortSignal): void {
 
 export function stagePercent(stage: WorkExportStage, done = 0, total = 0): number {
   const [from, to] = STAGE_RANGES[stage]
-  if (stage === 'reading' || stage === 'compile' || stage === 'save') return from
+  if (stage === 'reading' || stage === 'compile') return from
   if (!Number.isFinite(total) || total <= 0) return from
   const ratio = Math.min(1, Math.max(0, done / total))
   return Math.round(from + (to - from) * ratio)
@@ -48,7 +48,7 @@ export function progressMessage(
     case 'compile':
       return detail || nt('export.compilingFile')
     case 'save':
-      return detail || nt('export.waitingSave')
+      return detail || nt('export.writingFile')
     default:
       return detail || nt('export.exportingProgress')
   }

@@ -1,110 +1,90 @@
-import { createTypstCompiler, loadFonts } from '@myriaddreamin/typst.ts'
-import type { TypstCompiler } from '@myriaddreamin/typst.ts'
 import { nt } from '../nt'
+import type { TypstCompileInput, TypstPdfResult } from '../../../../pdf-protocol'
+import { throwIfAborted, WorkExportCancelledError } from './progress'
+import { compileInBackend } from './typst-backend'
 
-export interface TypstShadowAsset {
-  path: string
-  bytes: Uint8Array
-}
+export type { TypstCompileInput, TypstShadowAsset } from '../../../../pdf-protocol'
 
-export interface TypstCompileInput {
-  main: string
-  chapters: { path: string; source: string }[]
-  assets: TypstShadowAsset[]
-}
+export type TypstWorkerRequest = { input: TypstCompileInput; assetBase: string; family: string }
+export type TypstWorkerResponse =
+  | TypstPdfResult
+  | { error: 'font'; status: number }
+  | { error: 'crash'; detail?: string }
 
-/**
- * Every face the export can reference. Typst has no system fonts inside the
- * WASM sandbox, so a glyph that no loaded font covers prints as a tofu box:
- * the serif face carries the body text, the emoji face carries icons and
- * symbols, and the mono face carries code.
- */
-const assetUrl = (file: string) => new URL('./runtime/typesetting/' + file, document.baseURI).href
-async function fontFilesFor(_family: string): Promise<string[]> {
-  return ['NotoSerifSC_400Regular.ttf', 'NotoSerifSC_700Bold.ttf']
-}
+class TypstWorkerCrash extends Error {}
 
-async function fetchBytes(url: string): Promise<Uint8Array> {
-  const response = await fetch(url)
-  if (!response.ok) throw new Error(nt('export.errorLoadFont', { status: response.status }))
-  return new Uint8Array(await response.arrayBuffer())
-}
-
-let compilerPromise: Promise<TypstCompiler> | null = null
-let compilerKey = ''
+let worker: Worker | null = null
 let queue: Promise<void> = Promise.resolve()
 
-async function getCompiler(family: string): Promise<TypstCompiler> {
-  const files = await fontFilesFor(family)
-  const key = `${family}\n${files.slice().sort().join('\n')}`
-  if (!compilerPromise || compilerKey !== key) {
-    compilerKey = key
-    compilerPromise = (async () => {
-      const fonts = await Promise.all([
-        ...files.map((name) => fetchBytes(assetUrl(name))),
-        fetchBytes(assetUrl('NotoEmoji_400Regular.ttf')),
-        fetchBytes(assetUrl('NotoSansMono_400Regular.ttf')),
-      ])
-      const compiler = createTypstCompiler()
-      await compiler.init({
-        beforeBuild: [loadFonts(fonts, { assets: false })],
-        getModule: () => assetUrl('typst_ts_web_compiler_bg.wasm'),
-      })
-      return compiler
-    })().catch((error) => {
-      compilerPromise = null
-      compilerKey = ''
-      throw error
-    })
-  }
-  return compilerPromise
+function compileError(detail?: string): Error {
+  return new Error(detail ? nt('export.errorCompileFailedDetail', { detail }) : nt('export.errorCompileFailed'))
 }
 
-function diagnosticsText(diagnostics: unknown): string {
-  const list = Array.isArray(diagnostics)
-    ? diagnostics.map((item) => String(item)).filter(Boolean)
-    : []
-  if (list.length > 0) console.error('[PDF] Typst diagnostics:', list)
-  return list.slice(0, 3).join('\n')
-}
-
-async function compileNow(input: TypstCompileInput, family: string): Promise<Uint8Array> {
-  const compiler = await getCompiler(family)
-  compiler.addSource('/main.typ', input.main)
-  for (const chapter of input.chapters) compiler.addSource(chapter.path, chapter.source)
-  // Never call resetShadow(): in this compiler build, once resetShadow has run,
-  // every later mapShadow entry fails to load with "access denied". Unused stale
-  // entries are harmless — only paths the document references are ever read.
-  for (const asset of input.assets) compiler.mapShadow(asset.path, asset.bytes)
-
-  // compiler.compile() snapshots a Typst world per call and never frees it, so
-  // every preview left its whole document (text plus every mapped image) in the
-  // 4 GiB WASM heap. After a few hundred compiles the heap ran out and the next
-  // export trapped or spun forever. runWithWorld frees the world once the
-  // artifact is exported.
-  let failure: Error | null = null
-  const bytes = await compiler.runWithWorld({ mainFilePath: '/main.typ' }, async (world) => {
-    const result = await world.pdf({ diagnostics: 'unix' })
-    if (!result.result || result.result.length < 5) {
-      const detail = diagnosticsText(result.diagnostics)
-      failure = new Error(detail ? nt('export.errorCompileFailedDetail', { detail }) : nt('export.errorCompileFailed'))
-      return null
+function compileInWorker(request: TypstWorkerRequest, signal?: AbortSignal): Promise<Uint8Array> {
+  throwIfAborted(signal)
+  const compiler = worker ??= new Worker(new URL('./typst-worker.ts', import.meta.url), { type: 'module' })
+  return new Promise((resolve, reject) => {
+    function cleanup() {
+      compiler.removeEventListener('message', receive)
+      compiler.removeEventListener('error', fail)
+      compiler.removeEventListener('messageerror', fail)
+      signal?.removeEventListener('abort', abort)
     }
-    return result.result
+    function stop(error: Error) {
+      cleanup()
+      compiler.terminate()
+      worker = null
+      reject(error)
+    }
+    function fail(event: Event) {
+      stop(new TypstWorkerCrash(event instanceof ErrorEvent ? event.message : undefined))
+    }
+    function abort() { stop(new WorkExportCancelledError()) }
+    function receive({ data }: MessageEvent<TypstWorkerResponse>) {
+      if ('error' in data && data.error === 'crash') {
+        stop(new TypstWorkerCrash(data.detail))
+        return
+      }
+      cleanup()
+      if ('bytes' in data) resolve(data.bytes)
+      else if (data.error === 'font') reject(new Error(nt('export.errorLoadFont', { status: data.status })))
+      else if (data.error === 'invalid') reject(new Error(nt('export.errorInvalidPdf')))
+      else reject(compileError(data.detail))
+    }
+    compiler.addEventListener('message', receive)
+    compiler.addEventListener('error', fail)
+    compiler.addEventListener('messageerror', fail)
+    signal?.addEventListener('abort', abort, { once: true })
+    try {
+      // Keep image assets in the page for previews and subsequent exports.
+      compiler.postMessage(request)
+    } catch (error) {
+      stop(new TypstWorkerCrash(error instanceof Error ? error.message : String(error)))
+    }
   })
-  if (failure) throw failure
-  if (!bytes) throw new Error(nt('export.errorCompileFailed'))
-  const signature = String.fromCharCode(...bytes.subarray(0, 5))
-  if (signature !== '%PDF-') throw new Error(nt('export.errorInvalidPdf'))
-  return bytes
 }
 
-/** Compiler instances are stateful, so compiles are serialized. */
-export async function compileTypstPdf(input: TypstCompileInput, family = 'Noto Serif SC'): Promise<Uint8Array> {
-  const run = queue.then(() => compileNow(input, family))
-  queue = run.then(
-    () => undefined,
-    () => undefined,
-  )
+/** Reuse one stateful compiler and process each job off the page's UI thread. */
+export function compileTypstPdf(
+  input: TypstCompileInput,
+  family = 'Noto Serif SC',
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  const assetBase = new URL('./runtime/typesetting/', document.baseURI).href
+  const run = queue.then(async () => {
+    try {
+      return await compileInWorker({ input, assetBase, family }, signal)
+    } catch (error) {
+      if (!(error instanceof TypstWorkerCrash)) throw error
+      // The desktop plugin's Node worker has a larger stack than the WebView worker.
+      try {
+        return await compileInBackend(input, signal)
+      } catch (retryError) {
+        throwIfAborted(signal)
+        throw compileError(retryError instanceof Error ? retryError.message : String(retryError))
+      }
+    }
+  })
+  queue = run.then(() => undefined, () => undefined)
   return run
 }

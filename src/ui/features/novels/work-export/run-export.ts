@@ -1,3 +1,4 @@
+import { resolveBookStructure, resolveDocxSettings, resolveEpubSettings, resolvePdfSettings } from './book-templates'
 import { exportApi } from '../../../bridge/export-api'
 import type { WorkExportFormat, WorkExportManuscript } from '../../../types/models'
 import { nt } from '../nt'
@@ -33,6 +34,7 @@ function resolveBridge(bridge?: Partial<WorkExportBridge>): WorkExportBridge {
 export interface LoadWorkExportBookInput {
   novelId: string
   manuscript?: WorkExportManuscript
+  previewChapterId?: string
   settings: WorkExportSettings
   signal?: AbortSignal
   report?: WorkExportProgressReporter
@@ -57,12 +59,19 @@ export async function loadWorkExportBook(input: LoadWorkExportBookInput): Promis
   stage.stage('reading', nt('export.readingChapters'))
   const source = input.manuscript || await bridge.loadWorkExportManuscript(novelId, scopeFromContent(settings.content))
   const selected = new Set(settings.content.chapterIds)
-  const manuscript = settings.content.scopeType === 'chapters'
-    ? { ...source, chapters: source.chapters.filter(chapter => selected.has(chapter.id)) }
-    : source
+  const chapters = source.chapters.filter(chapter =>
+    (settings.content.scopeType === 'all' || selected.has(chapter.id)) &&
+    (!input.previewChapterId || chapter.id === input.previewChapterId),
+  )
+  const manuscript = { ...source, chapters }
   throwIfAborted(input.signal)
 
-  const book = buildWorkBook({ manuscript, common: settings.common, content: settings.content })
+  const book = buildWorkBook({
+    manuscript,
+    common: settings.common,
+    content: settings.content,
+    options: resolveBookStructure(settings, Boolean(input.previewChapterId)),
+  })
   const { resolveEmbeddedResources } = await import('../../../lib/embedded-resource-export')
   for (const chapter of book.chapters) {
     throwIfAborted(input.signal)
@@ -80,11 +89,12 @@ export async function loadWorkExportBook(input: LoadWorkExportBookInput): Promis
  * change. The resolved chapter docs are carried over, so only the scope
  * selection waits for a fresh disk read.
  */
-export function rebuildWorkBook(loaded: LoadedWorkExportBook, settings: WorkExportSettings): WorkBookModel {
+export function rebuildWorkBook(loaded: LoadedWorkExportBook, settings: WorkExportSettings, chapterPreview = false): WorkBookModel {
   const book = buildWorkBook({
     manuscript: loaded.manuscript,
     common: settings.common,
     content: settings.content,
+    options: resolveBookStructure(settings, chapterPreview),
   })
   const docs = new Map(loaded.book.chapters.map((chapter) => [chapter.id, chapter.doc]))
   for (const chapter of book.chapters) {
@@ -122,7 +132,8 @@ export interface RenderWorkExportInput {
   settings: WorkExportSettings
   assets: BookAssets
   cover?: ExportAsset | null
-  logo?: { asset: ExportAsset; heightMm: number } | null
+  pageImages?: Map<string, ExportAsset>
+  chapterPreview?: boolean
   format?: WorkExportFormat
   signal?: AbortSignal
   report?: WorkExportProgressReporter
@@ -136,11 +147,11 @@ export async function renderWorkExportPdfBytes(input: RenderWorkExportInput): Pr
   stage.stage('chapters', nt('export.layingOutFirst', { total: book.chapters.length }))
   const bytes = await buildPdfBook({
     book,
-    settings: settings.pdf,
+    settings: resolvePdfSettings(settings, input.chapterPreview),
     assets,
     cover: input.cover || null,
-    logo: input.logo || undefined,
-    includeSynopsis: settings.content.includeSynopsis,
+    pageImages: input.pageImages,
+    includeSynopsis: resolveBookStructure(settings, input.chapterPreview).includeSynopsis,
     signal: input.signal,
     onChapter: (done, total) => stage.step('chapters', done, total),
     onCompile: () => stage.stage('compile', nt('export.compilingPdf')),
@@ -159,7 +170,6 @@ export async function renderWorkExportBlob(input: RenderWorkExportInput): Promis
   if (format === 'pdf') {
     const bytes = await renderWorkExportPdfBytes(input)
     const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
-    stage.stage('save', nt('export.waitingSave'))
     return new Blob([buffer], { type: 'application/pdf' })
   }
 
@@ -171,28 +181,28 @@ export async function renderWorkExportBlob(input: RenderWorkExportInput): Promis
   if (format === 'docx') {
     blob = await buildDocxBook({
       book,
-      settings: settings.docx,
+      settings: resolveDocxSettings(settings, input.chapterPreview),
       assets,
       cover: cover || undefined,
-      logo: input.logo || undefined,
+      pageImages: input.pageImages,
       onChapter,
     })
   } else if (format === 'html') {
     const { buildHtmlBook } = await import('./html-book')
-    blob = await buildHtmlBook({ book, settings, assets, cover, onChapter, signal: input.signal })
+    blob = await buildHtmlBook({ book, settings, assets, cover, pageImages: input.pageImages, onChapter, signal: input.signal, chapterPreview: input.chapterPreview })
   } else {
     blob = await buildEpubBook({
       book,
-      settings: settings.epub,
+      settings: resolveEpubSettings(settings, input.chapterPreview),
       assets,
       cover,
+      pageImages: input.pageImages,
       onChapter,
       signal: input.signal,
     })
   }
   throwIfAborted(input.signal)
 
-  stage.stage('save', nt('export.waitingSave'))
   return blob
 }
 

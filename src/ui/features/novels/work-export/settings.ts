@@ -1,26 +1,13 @@
-import {
-  applyDocxPreset,
-  applyEpubPreset,
-  applyPdfPreset,
-  createDefaultWorkExportSettings,
-  normalizeDocxSettings,
-  normalizePdfSettings,
-  type WorkExportDefaultsInput,
-} from './presets'
-import { PAGE_NUMBER_FORMATS, PAGE_NUMBER_POSITIONS, PAGE_RULE_STYLES } from './page-band'
+import { isBookTemplateId } from './book-templates'
+import { createDefaultWorkExportSettings, type WorkExportDefaultsInput } from './presets'
 import type {
-  DocxExportSettings,
-  EpubExportSettings,
-  PageBandSettings,
-  PageBandSlot,
-  PageFooterSettings,
-  PageNumberFormat,
-  PageRuleStyle,
-  PdfExportSettings,
   WorkExportBrandingSettings,
   WorkExportCommonSettings,
+  CoverTextBox,
   WorkExportContentSettings,
+  WorkExportCoverDesign,
   WorkExportFormat,
+  FrontMatterPage,
   WorkExportSettings,
   WorkExportSettingsPatch,
 } from './types'
@@ -74,10 +61,6 @@ function text(value: unknown, fallback: string): string {
   return typeof value === 'string' ? value : fallback
 }
 
-function bool(value: unknown, fallback: boolean): boolean {
-  return typeof value === 'boolean' ? value : fallback
-}
-
 function validFormat(value: unknown, fallback: WorkExportFormat): WorkExportFormat {
   return value === 'epub' || value === 'docx' || value === 'pdf' || value === 'html' ? value : fallback
 }
@@ -102,10 +85,7 @@ function mergeCommon(
   }
 }
 
-function mergeContent(
-  value: Partial<WorkExportContentSettings> | undefined,
-  defaults: WorkExportContentSettings,
-): WorkExportContentSettings {
+function mergeContent(value: Partial<WorkExportContentSettings> | undefined): WorkExportContentSettings {
   const source = value || {}
   return {
     scopeType: source.scopeType === 'chapters' ? 'chapters' : 'all',
@@ -115,11 +95,6 @@ function mergeContent(
     chapterOrder: Array.isArray(source.chapterOrder)
       ? source.chapterOrder.filter((id): id is string => typeof id === 'string')
       : [],
-    includeSynopsis: bool(source.includeSynopsis, defaults.includeSynopsis),
-    includeVolumeTitles: bool(source.includeVolumeTitles, defaults.includeVolumeTitles),
-    includeChapterSynopsis: bool(source.includeChapterSynopsis, defaults.includeChapterSynopsis),
-    includeToc: bool(source.includeToc, defaults.includeToc),
-    skipEmpty: bool(source.skipEmpty, defaults.skipEmpty),
   }
 }
 
@@ -131,151 +106,124 @@ function mergeBranding(
   return {
     coverDataUrl: text(source.coverDataUrl, defaults.coverDataUrl),
     coverName: text(source.coverName, defaults.coverName),
-    logoDataUrl: text(source.logoDataUrl, defaults.logoDataUrl),
-    logoHeightMm:
-      typeof source.logoHeightMm === 'number' && Number.isFinite(source.logoHeightMm)
-        ? Math.min(24, Math.max(4, source.logoHeightMm))
-        : defaults.logoHeightMm,
   }
 }
 
-function mergeBand(
-  value: Partial<PageBandSettings> | undefined,
-  defaults: PageBandSettings,
-): PageBandSettings {
+function mergeCover(
+  value: Partial<WorkExportCoverDesign> | undefined,
+  defaults: WorkExportCoverDesign,
+  legacy: WorkExportBrandingSettings,
+): WorkExportCoverDesign {
   const source = value || {}
-  const separator = PAGE_RULE_STYLES.includes(source.separator as PageRuleStyle)
-    ? (source.separator as PageRuleStyle)
-    : defaults.separator
+  const textBoxes = Array.isArray(source.textBoxes) ? source.textBoxes : defaults.textBoxes
+  const validBoxes: CoverTextBox[] = textBoxes.filter((box): box is CoverTextBox =>
+    Boolean(box && typeof box.id === 'string' && typeof box.text === 'string'),
+  ).map(box => ({
+    ...box,
+    x: clampNumber(box.x, 0, 100, 10),
+    y: clampNumber(box.y, 0, 100, 10),
+    width: clampNumber(box.width, 5, 100, 80),
+    fontSize: clampNumber(box.fontSize, 6, 160, 24),
+    lineHeight: clampNumber(box.lineHeight, 0.8, 3, 1.3),
+    fontFamily: text(box.fontFamily, 'Noto Serif SC'),
+    color: text(box.color, '#20252a'),
+    fontWeight: box.fontWeight === 400 || box.fontWeight === 500 || box.fontWeight === 600 || box.fontWeight === 700 ? box.fontWeight : 400,
+    align: box.align === 'left' || box.align === 'right' ? box.align : 'center',
+  }))
+  const oldImage = legacy.coverDataUrl || ''
   return {
-    enabled: bool(source.enabled, defaults.enabled),
-    left: text(source.left, defaults.left),
-    center: text(source.center, defaults.center),
-    right: text(source.right, defaults.right),
-    separator,
-    hideOnFrontMatter: bool(source.hideOnFrontMatter, defaults.hideOnFrontMatter),
+    enabled: source.enabled === true || (source.enabled !== false && defaults.enabled),
+    ...(isBookTemplateId(source.materialId) ? { materialId: source.materialId } : {}),
+    backgroundDataUrl: text(source.backgroundDataUrl, oldImage),
+    backgroundName: text(source.backgroundName, legacy.coverName || ''),
+    backgroundColor: text(source.backgroundColor, defaults.backgroundColor),
+    textBoxes: validBoxes,
   }
 }
 
-function mergeFooter(
-  value: Partial<PageFooterSettings> | undefined,
-  defaults: PageFooterSettings,
-): PageFooterSettings {
-  const base = mergeBand(value, defaults)
-  const source = value || {}
-  return {
-    ...base,
-    pageNumberPosition: PAGE_NUMBER_POSITIONS.includes(source.pageNumberPosition as PageBandSlot)
-      ? (source.pageNumberPosition as PageBandSlot)
-      : defaults.pageNumberPosition,
-    pageNumberFormat: PAGE_NUMBER_FORMATS.includes(source.pageNumberFormat as PageNumberFormat)
-      ? (source.pageNumberFormat as PageNumberFormat)
-      : defaults.pageNumberFormat,
-  }
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  const number = typeof value === 'number' && Number.isFinite(value) ? value : fallback
+  return Math.min(max, Math.max(min, number))
 }
 
-function mergeEpub(
-  value: Partial<EpubExportSettings> | undefined,
-  defaults: EpubExportSettings,
-): EpubExportSettings {
-  const source = value || {}
-  const preset =
-    source.preset === 'modern' || source.preset === 'minimal' || source.preset === 'technical'
-      ? source.preset
-      : source.preset === 'literary'
-        ? 'literary'
-        : defaults.preset
-  const base = source.preset ? applyEpubPreset(preset) : defaults
-  return {
-    ...base,
-    paragraphIndent: source.paragraphIndent === 2 ? 2 : source.paragraphIndent === 0 ? 0 : base.paragraphIndent,
-    chapterPageBreak: bool(source.chapterPageBreak, base.chapterPageBreak),
-    includeCover: bool(source.includeCover, base.includeCover),
-    includeSynopsisPage: bool(source.includeSynopsisPage, base.includeSynopsisPage),
-  }
-}
-
-function mergeDocx(
-  value: Partial<DocxExportSettings> | undefined,
-  defaults: DocxExportSettings,
-): DocxExportSettings {
-  const source = value || {}
-  const preset =
-    source.preset === 'manuscript' || source.preset === 'publish' || source.preset === 'modern'
-      ? source.preset
-      : defaults.preset
-  const base = source.preset ? applyDocxPreset(preset) : defaults
-  return normalizeDocxSettings({
-    ...base,
-    paper: source.paper ?? base.paper,
-    marginsMm: { ...base.marginsMm, ...(source.marginsMm || {}) },
-    bodyFont: text(source.bodyFont, base.bodyFont),
-    bodySizePt: typeof source.bodySizePt === 'number' ? source.bodySizePt : base.bodySizePt,
-    lineSpacing: typeof source.lineSpacing === 'number' ? source.lineSpacing : base.lineSpacing,
-    firstLineIndentChars:
-      source.firstLineIndentChars === 0 || source.firstLineIndentChars === 2
-        ? source.firstLineIndentChars
-        : base.firstLineIndentChars,
-    includeCover: bool(source.includeCover, base.includeCover),
-    includeTitlePage: bool(source.includeTitlePage, base.includeTitlePage),
-    includeCopyright: bool(source.includeCopyright, base.includeCopyright),
-    includeToc: bool(source.includeToc, base.includeToc),
-    header: mergeBand(source.header, base.header),
-    footer: mergeFooter(source.footer, base.footer),
-    chapterPageBreak: bool(source.chapterPageBreak, base.chapterPageBreak),
-  })
-}
-
-function mergePdf(
-  value: Partial<PdfExportSettings> | undefined,
-  defaults: PdfExportSettings,
-): PdfExportSettings {
-  const source = value || {}
-  const preset =
-    source.preset === 'reading' || source.preset === 'manuscript' || source.preset === 'print'
-      ? source.preset
-      : defaults.preset
-  const base = source.preset ? applyPdfPreset(preset) : defaults
-  return normalizePdfSettings({
-    ...base,
-    paper: source.paper ?? base.paper,
-    marginsMm: { ...base.marginsMm, ...(source.marginsMm || {}) },
-    gutterMm: typeof source.gutterMm === 'number' ? source.gutterMm : base.gutterMm,
-    bodyFont: typeof source.bodyFont === 'string' ? source.bodyFont : base.bodyFont,
-    bodySizePt: typeof source.bodySizePt === 'number' ? source.bodySizePt : base.bodySizePt,
-    lineSpacing: typeof source.lineSpacing === 'number' ? source.lineSpacing : base.lineSpacing,
-    firstLineIndentChars:
-      source.firstLineIndentChars === 0 || source.firstLineIndentChars === 2
-        ? source.firstLineIndentChars
-        : base.firstLineIndentChars,
-    justify: bool(source.justify, base.justify),
-    includeCover: bool(source.includeCover, base.includeCover),
-    includeTitlePage: bool(source.includeTitlePage, base.includeTitlePage),
-    includeCopyright: bool(source.includeCopyright, base.includeCopyright),
-    includeToc: bool(source.includeToc, base.includeToc),
-    header: mergeBand(source.header, base.header),
-    footer: mergeFooter(source.footer, base.footer),
-    chapterStart:
-      source.chapterStart === 'next' || source.chapterStart === 'recto'
-        ? source.chapterStart
-        : base.chapterStart,
-    includeChapterSynopsis: bool(source.includeChapterSynopsis, base.includeChapterSynopsis),
-    watermark: text(source.watermark, base.watermark),
-  })
+function mergeFrontMatterPages(value: unknown): FrontMatterPage[] {
+  if (!Array.isArray(value)) return []
+  const kinds = new Set(['title', 'copyright', 'synopsis', 'author', 'custom', 'blank'])
+  return value.filter((page): page is FrontMatterPage => Boolean(
+    page && typeof page === 'object' && typeof page.id === 'string' && kinds.has(page.kind),
+  )).map(page => ({
+    id: page.id,
+    kind: page.kind,
+    title: text(page.title, ''),
+    content: text(page.content, ''),
+    enabled: page.enabled !== false,
+    showHeader: Boolean(page.showHeader),
+    showFooter: Boolean(page.showFooter),
+    textBoxes: Array.isArray(page.textBoxes) ? page.textBoxes.filter((box): box is CoverTextBox => Boolean(box && typeof box.id === 'string' && typeof box.text === 'string')).map(box => ({
+      ...box,
+      x: clampNumber(box.x, 0, 100, 10), y: clampNumber(box.y, 0, 100, 10), width: clampNumber(box.width, 5, 100, 80),
+      fontSize: clampNumber(box.fontSize, 6, 160, 24), lineHeight: clampNumber(box.lineHeight, 0.8, 3, 1.3),
+      fontFamily: text(box.fontFamily, 'Noto Serif SC'), color: text(box.color, '#20252a'),
+      fontWeight: box.fontWeight === 400 || box.fontWeight === 500 || box.fontWeight === 600 || box.fontWeight === 700 ? box.fontWeight : 400,
+      align: box.align === 'left' || box.align === 'right' ? box.align : 'center',
+    })) : undefined,
+    backgroundColor: text(page.backgroundColor, ''),
+    backgroundDataUrl: text(page.backgroundDataUrl, ''),
+    backgroundName: text(page.backgroundName, ''),
+    ...(isBookTemplateId(page.materialId) ? { materialId: page.materialId } : {}),
+  }))
 }
 
 export function mergeWorkExportSettings(
   stored: WorkExportSettingsPatch | undefined,
   defaults: WorkExportSettings,
 ): WorkExportSettings {
+  const common = mergeCommon(stored?.common, defaults.common)
+  const legacy = mergeBranding(stored?.branding, defaults.branding)
+  const cover = mergeCover(stored?.cover, {
+    ...defaults.cover,
+    textBoxes: legacy.coverDataUrl ? [] : defaults.cover.textBoxes.map(box => ({
+      ...box, text: box.id === 'title' ? common.title : box.id === 'subtitle' ? common.subtitle : common.author,
+    })),
+  }, legacy)
+  const legacyFrontMatter = Boolean(stored && !stored.frontMatterPages && !stored.cover)
+  const legacyPages = [
+    ...(legacyFrontMatter && (common.publisher.trim() || common.isbn.trim() || common.rights.trim()) ? [{
+      id: 'legacy-copyright', kind: 'copyright' as const, title: '版权与出版说明',
+      content: [common.publisher, common.publicationDate, common.isbn ? `ISBN ${common.isbn}` : '', common.rights].filter(Boolean).join('\n'),
+    }] : []),
+    ...(legacyFrontMatter && common.description.trim() ? [{ id: 'legacy-synopsis', kind: 'synopsis' as const, title: '内容简介', content: common.description }] : []),
+  ]
+  const basePages = stored?.frontMatterPages ?? (stored && stored.cover ? legacyPages : [...defaults.frontMatterPages, ...legacyPages])
+  let frontMatterPages = mergeFrontMatterPages(basePages)
+  // Older settings kept the cover outside the page list. Fold it in once, so
+  // the cover becomes an ordinary page and can be reordered or deleted.
+  if (cover.enabled && !frontMatterPages.some(page => page.id === 'cover')) {
+    frontMatterPages = [{
+      id: 'cover', kind: 'custom', title: '封面',
+      content: cover.textBoxes.map(box => box.text).filter(Boolean).join('\n') || common.title,
+      enabled: true, showHeader: false, showFooter: false,
+      textBoxes: cover.textBoxes, backgroundColor: cover.backgroundColor,
+      backgroundDataUrl: cover.backgroundDataUrl, backgroundName: cover.backgroundName,
+      materialId: cover.materialId,
+    }, ...frontMatterPages]
+  }
+  const storedOrder = Array.isArray(stored?.pageOrder) ? stored.pageOrder.filter(id => typeof id === 'string' && id !== 'cover') : []
+  const pageKeys = frontMatterPages.filter(page => page.enabled).map(page => `page:${page.id}`)
+  const pageOrder = [...new Set([
+    ...storedOrder.filter(key => pageKeys.includes(key) || key.startsWith('chapter:')),
+    ...pageKeys.filter(key => !storedOrder.includes(key)),
+  ])]
   return {
     lastFormat: validFormat(stored?.lastFormat, defaults.lastFormat),
-    common: mergeCommon(stored?.common, defaults.common),
-    content: mergeContent(stored?.content, defaults.content),
-    branding: mergeBranding(stored?.branding, defaults.branding),
-    epub: mergeEpub(stored?.epub, defaults.epub),
-    docx: mergeDocx(stored?.docx, defaults.docx),
-    pdf: mergePdf(stored?.pdf, defaults.pdf),
+    templateId: isBookTemplateId(stored?.templateId) ? stored.templateId : defaults.templateId,
+    common,
+    content: mergeContent(stored?.content),
+    branding: legacy,
+    // The cover is a page now; the legacy design object stays disabled.
+    cover: { ...cover, enabled: false },
+    frontMatterPages,
+    pageOrder,
   }
 }
 

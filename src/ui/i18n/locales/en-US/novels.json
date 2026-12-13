@@ -1,105 +1,17 @@
 {
-  "flags": { "pin": "Pin to top", "unpin": "Unpin", "favorite": "Favorite", "unfavorite": "Remove favorite", "empty": "No favorites yet. Use the star on a card to add one." },
+  "flags": {
+    "pin": "Pin to top",
+    "unpin": "Unpin",
+    "favorite": "Favorite",
+    "unfavorite": "Remove favorite",
+    "empty": "No favorites yet. Use the star on a card to add one."
+  },
   "imagePage": {
     "title": "Image viewer and tools",
     "saveCopy": "Save a copy",
     "createdAt": "Created {{date}}",
     "saved": "Saved: {{path}}",
     "unavailable": "Image moved or deleted"
-  },
-  "imageDesigner": {
-    "layoutTheme": "Layout theme",
-    "layoutHint": "Each theme applies LXGW WenKai and suggested spacing. You can fine-tune the settings afterwards.",
-    "layoutSampleTitle": "Between the lines",
-    "layoutSampleBody": "Turn moments into stories.",
-    "layoutSampleQuote": "Give words room to breathe.",
-    "layoutSampleFooter": "Writing notes",
-    "layouts": {
-      "essay": {
-        "name": "Personal essay",
-        "hint": "Indented prose · Relaxed spacing"
-      },
-      "editorial": {
-        "name": "Editorial",
-        "hint": "Bold hierarchy · Fine rules"
-      },
-      "poetry": {
-        "name": "Poetry",
-        "hint": "Centered composition · Open space"
-      },
-      "minimal": {
-        "name": "Minimal notes",
-        "hint": "Compact rhythm · Clear sections"
-      }
-    },
-    "entry": "Image designer",
-    "title": "Image designer",
-    "subtitle": "Turn your words into images worth sharing",
-    "back": "Document export",
-    "preview": "Image preview",
-    "settings": "Image settings",
-    "design": "Design",
-    "content": "Content",
-    "theme": "Color palette",
-    "themes": {
-      "paper": "Paper",
-      "sky": "Sky",
-      "peach": "Peach",
-      "forest": "Forest",
-      "lilac": "Lilac",
-      "midnight": "Midnight"
-    },
-    "canvas": "Canvas",
-    "ratio": "Aspect ratio",
-    "ratios": {
-      "auto": "Long image · fit content",
-      "portrait": "Portrait poster · 3:4",
-      "square": "Square card · 1:1",
-      "landscape": "Landscape poster · 16:9"
-    },
-    "width": "Canvas width",
-    "inset": "Outer spacing",
-    "background": "Custom background",
-    "card": "Content card",
-    "padding": "Card padding",
-    "radius": "Corner radius",
-    "shadow": "Soft shadow",
-    "typography": "Typography",
-    "font": "Font",
-    "fontFailed": "LXGW WenKai could not load. Please retry before exporting.",
-    "fonts": {
-      "sans": "Modern sans",
-      "serif": "Classic serif",
-      "wenkai": "LXGW WenKai"
-    },
-    "fontSize": "Body size",
-    "lineHeight": "Line height",
-    "align": "Alignment",
-    "left": "Left",
-    "center": "Center",
-    "quality": "Export quality",
-    "scale": "Resolution",
-    "heading": "Title",
-    "showTitle": "Show title",
-    "author": "Byline",
-    "footer": "Footer text",
-    "markdown": "Sharing text (Markdown)",
-    "draftHint": "Edits here apply only to this image and leave the chapter unchanged. Shorten the copy for a poster or keep the full text for a long image.",
-    "restore": "Restore chapter text",
-    "preparing": "Preparing image…",
-    "livePreview": "Live preview",
-    "fit": "Fit canvas",
-    "zoomOut": "Zoom out",
-    "zoomIn": "Zoom in",
-    "copy": "Copy image",
-    "export": "Export PNG",
-    "exporting": "Generating…",
-    "copied": "Image copied",
-    "saved": "Image saved",
-    "overflow": "Content exceeds the canvas. Choose a long image, reduce the font size, or shorten the copy before exporting.",
-    "tooLarge": "Image exceeds the size limit. Lower the resolution or shorten the copy before exporting.",
-    "imageFailed": "An image failed to load. Check the images in your content and try again.",
-    "encodeFailed": "Image generation failed. Please try again."
   },
   "unnamed": {
     "title": "Untitled",
@@ -356,12 +268,53 @@
     "pdfHint": "Fixed layout, printable"
   },
   "typeset": {
-    "back": "Back to article",
+    "templates": {
+      "basic-a4": {
+        "name": "Basic A4",
+        "description": "A white cover and monochrome headings for everyday manuscripts."
+      },
+      "title": "Book templates",
+      "format": "Export format",
+      "details": "Publication details",
+      "autoCover": "The template creates a cover from the title and author.",
+      "chapterPreview": "Chapter preview",
+      "wordPreview": "Word layout preview",
+      "readingPreview": "Reflowable chapter preview",
+      "songting-book": {
+        "name": "Chinese Manuscript",
+        "description": "Generous spacing, a black-and-white title page and centered chapter headings."
+      },
+      "neat-book": {
+        "name": "Textbook",
+        "description": "Teal chapter numbers, full-width rules and running heads on both edges."
+      },
+      "wonderous-book": {
+        "name": "Novel",
+        "description": "Serif headings, right-hand chapter openings and outer folios."
+      },
+      "bookly-modern": {
+        "name": "Illustrated Book",
+        "description": "Crimson chapter bands and right-edge folios for image-led spreads."
+      },
+      "tufte-book": {
+        "name": "Margin Notes",
+        "description": "A narrow text block with the outer margin alternating on odd and even pages."
+      },
+      "memoir-verse": {
+        "name": "Poetry Collection",
+        "description": "Preserves verse lines, indents and stanza breaks in a pocket format."
+      },
+      "charged-ieee": {
+        "name": "Two-column",
+        "description": "An abstract-led opening and a continuous two-column body on a compact measure."
+      }
+    },
+    "back": "Back to workspace",
     "loading": "Opening the typeset studio…",
     "chapterScoped": "This chapter · {{value}} words",
     "badge": {
-      "book": "Book",
-      "chapter": "Chapter"
+      "article": "Article",
+      "book": "Book"
     },
     "tabs": {
       "info": "Book info",
@@ -408,8 +361,7 @@
       "section": "Book info"
     },
     "content": {
-      "structure": "Structure and content",
-      "chapterHint": "A chapter export contains only this chapter's body; the TOC, volume titles and synopsis page are left out."
+      "structure": "Structure and content"
     },
     "layout": {
       "page": "Paper and margins",
@@ -476,6 +428,10 @@
       "logoTooLarge": "The logo must be under 6 MB"
     },
     "preview": {
+      "selectChapter": "Preview chapter",
+      "fullBook": "Full book preview",
+      "backToChapter": "Back to chapter preview",
+      "pageNumber": "Go to page",
       "title": "Layout preview",
       "prevPage": "Previous page",
       "nextPage": "Next page",
@@ -576,6 +532,7 @@
     "readingChapters": "Reading chapters…",
     "embeddedResourceFailed": "Could not read an embedded diagram in “{{title}}”: {{error}}",
     "waitingSave": "Waiting for a save location…",
+    "writingFile": "Writing the file…",
     "saveCancelled": "Saving cancelled",
     "cancelled": "Export cancelled",
     "largeFileWarning": "The file exceeds 400MB; saving may be slow. Consider fewer images or EPUB instead",

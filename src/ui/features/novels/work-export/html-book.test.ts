@@ -12,6 +12,7 @@ const image: ExportAsset = { id: 'image', fileName: 'image.png', mime: 'image/pn
 function fixture() {
   const settings = createDefaultWorkExportSettings({ title: '一本 <书>', author: '作者' })
   settings.lastFormat = 'html'
+  settings.frontMatterPages = []
   const book = buildWorkBook({
     common: settings.common, content: settings.content,
     manuscript: {
@@ -75,11 +76,9 @@ describe('single-file HTML export', () => {
 
   it('exports a single document without book front matter and honors cancellation', async () => {
     const input = fixture()
-    input.settings.epub.includeCover = false
-    input.settings.content.includeSynopsis = false
     input.book.options.includeToc = false
     input.book.options.includeVolumeTitles = false
-    const html = await readText(await buildHtmlBook(input))
+    const html = await readText(await buildHtmlBook({ ...input, chapterPreview: true }))
     const doc = new DOMParser().parseFromString(html, 'text/html')
     expect(doc.querySelectorAll('nav, .cover, .synopsis-page, .volume-page')).toHaveLength(0)
     expect(doc.querySelectorAll('article')).toHaveLength(1)

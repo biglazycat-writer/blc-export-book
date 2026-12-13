@@ -5,9 +5,11 @@ import type { WorkExportManuscript } from '../../../types/models'
 import { buildEpubBook } from './epub-book'
 import { renderDocXhtml, type XhtmlJsonNode } from './epub-xhtml'
 import { buildWorkBook } from './manuscript'
-import { applyEpubPreset } from './presets'
+import { createDefaultWorkExportSettings } from './presets'
+import { BOOK_TEMPLATES, resolveEpubSettings } from './book-templates'
 import type {
   BookAssets,
+  BookContentOptions,
   EpubExportSettings,
   ExportAsset,
   WorkBookModel,
@@ -33,17 +35,11 @@ function common(): WorkExportCommonSettings {
   }
 }
 
-function content(overrides: Partial<WorkExportContentSettings> = {}): WorkExportContentSettings {
+function content(): WorkExportContentSettings {
   return {
     scopeType: 'all',
     chapterIds: [],
     chapterOrder: [],
-    includeSynopsis: true,
-    includeVolumeTitles: true,
-    includeChapterSynopsis: true,
-    includeToc: true,
-    skipEmpty: false,
-    ...overrides,
   }
 }
 
@@ -84,7 +80,8 @@ function manuscript(): WorkExportManuscript {
     },
   )
   const firstDoc = docJson(
-    heading(1, '章内标题'),
+    heading(1, '第一章'),
+    heading(2, '章内标题'),
     paragraph(text('第一章正文。')),
     {
       type: 'paragraph',
@@ -160,11 +157,12 @@ function manuscript(): WorkExportManuscript {
   }
 }
 
-function book(contentOverrides: Partial<WorkExportContentSettings> = {}): WorkBookModel {
+function book(contentOverrides: Partial<BookContentOptions> = {}): WorkBookModel {
   return buildWorkBook({
     manuscript: manuscript(),
     common: common(),
-    content: content(contentOverrides),
+    content: content(),
+    options: { includeVolumeTitles: true, includeChapterSynopsis: true, includeToc: true, ...contentOverrides },
   })
 }
 
@@ -212,16 +210,16 @@ function childElements(node: Element, tag: string): Element[] {
 }
 
 function epubSettings(overrides: Partial<EpubExportSettings> = {}): EpubExportSettings {
-  return { ...applyEpubPreset('literary'), ...overrides }
+  return { ...resolveEpubSettings(createDefaultWorkExportSettings({ title: '样书' })), includeTitlePage: true, includeCopyright: true, includeSynopsisPage: true, ...overrides }
 }
 
 async function build(
   overrides: Partial<EpubExportSettings> = {},
-  options: { cover?: ExportAsset | null; content?: Partial<WorkExportContentSettings> } = {},
+  options: { cover?: ExportAsset | null; content?: Partial<BookContentOptions> } = {},
 ) {
   const blob = await buildEpubBook({
     book: book(options.content),
-    settings: epubSettings(overrides),
+    settings: epubSettings(options.cover ? { frontMatterPages: [], ...overrides } : overrides),
     assets: assets(),
     cover: options.cover,
     now: new Date('2026-10-20T12:34:56Z'),
@@ -235,13 +233,34 @@ afterEach(() => {
 })
 
 describe('buildEpubBook', () => {
+  it('gives each book theme a distinct table-of-contents treatment', async () => {
+    const cases = [
+      ['bookly-modern', 'background: #c1002a', '目录'],
+      ['songting-book', 'text-align: center', '目　　录'],
+      ['neat-book', '.toc-title::after', '目录'],
+      ['memoir-verse', 'font-family: "LXGW WenKai", "KaiTi", "STKaiti", "Kaiti SC", serif', '篇目'],
+      ['charged-ieee', 'counter(toc-entry, decimal-leading-zero)', '目录'],
+    ] as const
+    const signatures = new Set<string>()
+    for (const [templateId, cssFragment, contentFragment] of cases) {
+      const { files } = await build({ templateId })
+      const css = files['OEBPS/style.css']
+      const tocPage = files['OEBPS/toc.xhtml']
+      expect(css).toContain(cssFragment)
+      expect(tocPage).toContain(contentFragment)
+      signatures.add(css)
+    }
+    expect(signatures.size).toBe(cases.length)
+    expect(BOOK_TEMPLATES['songting-book'].toc.title).toBe('目　　录')
+  })
+
   it('exports a standalone document without a book title or copyright page', async () => {
     const source = manuscript()
     source.workspace_kind = 'standalone'
     source.chapters = [source.chapters[0]]
     source.volumes = []
-    const single = buildWorkBook({ manuscript: source, common: common(), content: content({ includeToc: false, includeVolumeTitles: false, includeSynopsis: false }) })
-    const { zip, files } = await unpack(await buildEpubBook({ book: single, settings: epubSettings({ includeCover: false, includeSynopsisPage: false }), assets: assets() }))
+    const single = buildWorkBook({ manuscript: source, common: common(), content: content(), options: { includeToc: false, includeVolumeTitles: false, includeChapterSynopsis: false } })
+    const { zip, files } = await unpack(await buildEpubBook({ book: single, settings: epubSettings({ includeCover: false, includeTitlePage: false, includeCopyright: false, includeSynopsisPage: false }), assets: assets() }))
     expect(zip.file('OEBPS/titlepage.xhtml')).toBeNull()
     expect(zip.file('OEBPS/copyright.xhtml')).toBeNull()
     expect(zip.file('OEBPS/toc.xhtml')).toBeNull()
@@ -409,10 +428,24 @@ describe('buildEpubBook', () => {
     const { files } = await build({ includeCover: true })
     const cover = xml(files['OEBPS/cover.xhtml'])
     expect(cover.documentElement.textContent).toContain('测试书')
-    expect(cover.documentElement.textContent).toContain('大懒猫写作')
+    expect(cover.querySelector('.text-cover-rule')).toBeTruthy()
     const opf = xml(files['OEBPS/content.opf'])
     expect(elements(opf, 'meta').some((node) => node.getAttribute('name') === 'cover')).toBe(false)
     expect(elements(opf, 'item').some((node) => node.getAttribute('properties') === 'cover-image')).toBe(false)
+  })
+
+  it('frames the plain text cover like the gallery cover and drops the imprint', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    const { files } = await build({ includeCover: true, templateId: 'basic-a4' })
+    const css = files['OEBPS/style.css']
+    expect(css).toContain('border: 1px solid #20252a')
+    expect(css).toContain('width: 22mm')
+    expect(css).toContain('height: 4.4mm')
+    expect(css).toContain('font-size: 5.5em')
+    expect(css).toContain('font-size: 3em')
+    // 版次、出版社都不该出现在文字封面上。
+    const cover = xml(files['OEBPS/cover.xhtml'])
+    expect(cover.documentElement.textContent).not.toContain('测试出版社')
   })
 
   it('flattens the nav when volume titles are disabled', async () => {

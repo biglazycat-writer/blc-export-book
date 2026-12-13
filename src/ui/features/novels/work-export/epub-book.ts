@@ -1,3 +1,4 @@
+import { bookSections, pagePlacement } from './book-structure'
 import JSZip from 'jszip'
 import type {
   BookAssets,
@@ -5,11 +6,11 @@ import type {
   BookVolume,
   EpubExportSettings,
   ExportAsset,
+  FrontMatterPage,
   WorkBookModel,
 } from './types'
 import type { BookMetadata } from './types'
 import {
-  EPUB_THEMES,
   isValidIsbn,
   normalizeIsbn,
 } from './presets'
@@ -32,7 +33,11 @@ import {
   type EpubNavEntry,
   type EpubSpineItem,
 } from './epub-package'
-import { COVER_PALETTES, createDefaultCover } from './cover'
+import { createIllustratedCover } from './illustrated-cover'
+import {
+  BOOK_SECTION_SIZES, BOOK_TEMPLATES, BOOK_VOLUME_TITLE_SIZE_EM,
+  bookChapterHeading, bookCoverImprint, bookFontStack, bookTocCss, type BookTemplate,
+} from './book-templates'
 import { imageExtension } from './assets'
 import { throwIfAborted } from './progress'
 
@@ -41,6 +46,7 @@ export interface BuildEpubBookInput {
   settings: EpubExportSettings
   assets: Pick<BookAssets, 'images' | 'mermaid'>
   cover?: ExportAsset | null
+  pageImages?: Map<string, ExportAsset>
   onChapter?: (done: number, total: number) => void
   signal?: AbortSignal
   now?: Date
@@ -53,11 +59,6 @@ type PageFile = {
   title: string
   body: string
   bodyClass: string
-}
-
-type VolumeNode = {
-  volume: BookVolume
-  children: VolumeNode[]
 }
 
 type FormulaRenderer = (latex: string, display: boolean) => string | null
@@ -109,10 +110,11 @@ function titlePage(book: WorkBookModel): PageFile {
   if (meta.subtitle) lines.push(`<p class="book-subtitle">${escapeXml(meta.subtitle)}</p>`)
   if (meta.author) lines.push(`<p class="book-author">${escapeXml(meta.author)}</p>`)
   if (meta.publisher) lines.push(`<p class="book-publisher">${escapeXml(meta.publisher)}</p>`)
+  if (meta.publicationDate) lines.push(`<p class="book-publisher">${escapeXml(meta.publicationDate)}</p>`)
   return {
     id: 'titlepage',
     href: 'titlepage.xhtml',
-    title: meta.title,
+    title: '扉页',
     bodyClass: 'frontmatter title-page',
     body: `<section epub:type="titlepage" class="title-page-inner">\n${lines.join('\n')}\n</section>`,
     // The page wrapper receives the class through xhtmlPage below.
@@ -146,7 +148,7 @@ function synopsisPage(book: WorkBookModel): PageFile {
   }
 }
 
-function coverPage(book: WorkBookModel, coverHref: string | null): PageFile {
+function coverPage(book: WorkBookModel, layout: BookTemplate, coverHref: string | null): PageFile {
   if (coverHref) {
     return {
       id: 'cover-page',
@@ -156,18 +158,24 @@ function coverPage(book: WorkBookModel, coverHref: string | null): PageFile {
       body: `<section epub:type="cover" class="cover">\n<img src="${escapeXml(coverHref)}" alt="${escapeXml(`《${book.meta.title}》封面`)}"/>\n</section>`,
     }
   }
+  const tufte = layout.cover.style === 'tufte'
+  // 教材封面只印书名：副标题、作者、出版信息都留给正书，与 PDF/Word 一致。
+  const monograph = layout.cover.style === 'monograph'
+  const author = book.meta.author ? `<p class="book-author">${escapeXml(book.meta.author)}</p>` : ''
   const lines = [
-    '<p class="cover-brand">大懒猫写作</p>',
+    tufte ? author : '',
     `<h1 class="book-title">${escapeXml(book.meta.title)}</h1>`,
   ]
   if (book.meta.subtitle) lines.push(`<p class="book-subtitle">${escapeXml(book.meta.subtitle)}</p>`)
-  if (book.meta.author) lines.push(`<p class="book-author">${escapeXml(book.meta.author)}</p>`)
+  if (layout.cover.style === 'plain' || monograph) lines.push('<hr class="text-cover-rule"/>')
+  if (!tufte) lines.push(author)
+  if (layout.cover.style === 'proceedings') lines.push('<hr class="text-cover-rule"/>')
   return {
     id: 'cover-page',
     href: 'cover.xhtml',
     title: '封面',
     bodyClass: 'cover-page text-cover-page',
-    body: `<section epub:type="cover" class="text-cover">\n${lines.join('\n')}\n</section>`,
+    body: `<section epub:type="cover" class="text-cover">\n<div class="text-cover-inner">${lines.join('\n')}</div>\n</section>`,
   }
 }
 
@@ -181,15 +189,28 @@ function volumePage(volume: BookVolume): PageFile {
   }
 }
 
+export function readingChapterHeading(layout: BookTemplate, title: string, index: number, language: string): string {
+  const heading = bookChapterHeading(layout, title, index, language)
+  if (layout.chapterStyle === 'plain') return `<h1 class="chapter-title">${escapeXml(heading.title)}</h1>`
+  const label = heading.label ? `<span class="chapter-label">${escapeXml(heading.label)}</span> ` : ''
+  return `<h1 class="chapter-title">${label}<span class="chapter-caption">${escapeXml(heading.title)}</span></h1>`
+}
+
+export function readingChapterBody(layout: BookTemplate, body: string): string {
+  return layout.bodyMode ? `<div class="chapter-body">${body}</div>` : body
+}
+
 function chapterPage(
   chapter: BookChapter,
+  index: number,
+  layout: BookTemplate,
   lang: string,
   renderBody: (chapter: BookChapter) => string,
 ): PageFile {
   const synopsis = chapter.synopsis
     ? `<div class="chapter-synopsis">\n${paragraphs(chapter.synopsis)}\n</div>\n`
     : ''
-  const body = `<section epub:type="chapter" class="chapter">\n<h1 class="chapter-title">${escapeXml(chapter.title)}</h1>\n${synopsis}${renderBody(chapter)}\n</section>`
+  const body = `<section epub:type="chapter" class="chapter">\n${readingChapterHeading(layout, chapter.title, index, lang)}\n${synopsis}${readingChapterBody(layout, renderBody(chapter))}\n</section>`
   return {
     id: '',
     href: '',
@@ -203,46 +224,157 @@ function pageBodyToXhtml(page: PageFile, lang: string): string {
   return xhtmlPage({ title: page.title, lang, body: page.body, bodyClass: page.bodyClass })
 }
 
-function volumeTree(volumes: BookVolume[]): VolumeNode[] {
-  const nodes = new Map<string, VolumeNode>()
-  for (const volume of volumes) nodes.set(volume.path, { volume, children: [] })
-  const roots: VolumeNode[] = []
-  for (const volume of volumes) {
-    const node = nodes.get(volume.path)
-    if (!node) continue
-    const parent = volume.parentPath ? nodes.get(volume.parentPath) : undefined
-    if (parent && parent !== node) parent.children.push(node)
-    else roots.push(node)
-  }
-  return roots
+export function readingFrontPages(book: WorkBookModel, settings: EpubExportSettings, coverHref: string | null): PageFile[] {
+  const pages: PageFile[] = []
+  if (settings.includeCover || coverHref) pages.push(coverPage(book, BOOK_TEMPLATES[settings.templateId], coverHref))
+  if (settings.includeTitlePage) pages.push(titlePage(book))
+  if (settings.includeCopyright) pages.push(copyrightPage(book))
+  if (settings.includeSynopsisPage && book.meta.description.trim()) pages.push(synopsisPage(book))
+  return pages
 }
 
-function escapeCssValue(value: string): string {
-  return value.replace(/[<>{}]/g, '')
+export function userPageFile(page: FrontMatterPage, index: number, image?: { href: string; width: number; height: number }): PageFile {
+  return {
+    id: `front-${index + 1}`,
+    href: `front-${index + 1}.xhtml`,
+    title: page.title || '空白页',
+    bodyClass: 'user-front-page',
+    body: image
+      ? `<section class="user-front-page-image"><img src="${escapeXml(image.href)}" alt="${escapeXml(page.title || '页面')}" style="display:block;width:100%;height:auto"/></section>`
+      : `<section style="font-family:serif;color:#262626;padding:12%;text-indent:0;line-height:1.7">${page.kind === 'blank' ? '<p>&#160;</p>' : `${page.title && !page.textBoxes?.length ? `<h1 style="font-size:20pt;margin:0 0 1em">${escapeXml(page.title)}</h1>` : ''}${page.content.split(/\r?\n/).map(line => `<p style="white-space:pre-wrap;text-indent:0">${escapeXml(line) || '&#160;'}</p>`).join('')}`}</section>`,
+  }
 }
 
 export function buildEpubStyles(settings: EpubExportSettings): string {
-  const theme = EPUB_THEMES[settings.preset] || EPUB_THEMES.literary
+  const layout = BOOK_TEMPLATES[settings.templateId]
+  const cover = layout.cover
   const indent = `${settings.paragraphIndent}em`
-  const family = escapeCssValue(theme.fontFamily)
-  const headingFamily = escapeCssValue(theme.headingFontFamily)
   const chapterBreak = settings.chapterPageBreak ? 'always' : 'auto'
-  return `/* ${theme.descriptionKey} */
+  const headings = bookFontStack(layout.fonts.heading)
+  const chapterStyle = layout.chapterStyle === 'ruled' ? `
+.chapter-title {
+  color: ${layout.foreground};
+  border-bottom: 1px solid ${layout.rule};
+  padding-bottom: 0.65em;
+}
+.chapter-label {
+  color: ${layout.accent};
+  font-size: 0.44em;
+  margin-bottom: 0.85em;
+}` : layout.chapterStyle === 'banner' ? `
+.chapter-title {
+  background-color: ${layout.accent};
+  background-image: linear-gradient(100deg, ${layout.accent}, #fae5ea);
+  color: #ffffff;
+  padding: 0.9em 0.9em 0.75em;
+}
+.chapter-label { font-size: 0.84em; margin-bottom: 0.6em; }
+.chapter-caption {
+  background: ${layout.accent};
+  color: #ffffff;
+  border-radius: 0.9em;
+  margin-left: auto;
+  max-width: 80%;
+  padding: 0.35em 0.75em;
+  box-sizing: border-box;
+  text-align: right;
+}` : ''
+  const coverStyle = cover.style === 'plain' ? `
+.text-cover {
+  border: 1px solid ${cover.foreground};
+  padding: 12mm 15mm 7mm;
+  margin: 7% 7%;
+}
+.text-cover-inner {
+  display: flex;
+  flex-direction: column;
+  min-height: 78vh;
+}
+.text-cover-inner::before {
+  content: "";
+  display: block;
+  width: 22mm;
+  height: 4.4mm;
+  margin: 22vh 0 2.2em;
+  background: ${cover.foreground};
+}
+.text-cover .book-title { font-size: ${cover.titleSizeEm}em; line-height: 1.09; font-weight: 700; text-wrap: balance; }
+.text-cover .book-subtitle { font-size: ${cover.subtitleSizeEm ?? 1.25}em; margin-top: 0.5em; }
+.text-cover .text-cover-rule {
+  margin: auto 0 0;
+  border: 0;
+  border-top: 1px solid ${cover.rule};
+  width: 100%;
+}
+.text-cover .book-author { margin: 1.4em 0 0; }` : cover.style === 'monograph' ? `
+.text-cover { padding-top: 24%; text-align: left; }
+.text-cover .text-cover-rule { width: 22mm; margin: 1.5em 0 0; }` : cover.style === 'collection' ? `
+.text-cover { padding-top: 16%; }
+.text-cover-inner::before {
+  content: "";
+  display: block;
+  width: 3.8em;
+  margin: 0 auto 2.4em;
+  border-top: 2px solid ${cover.rule};
+}` : cover.style === 'editorial' ? `
+.text-cover {
+  border-top: 0.9em solid ${cover.rule};
+  border-bottom: 0.9em solid ${cover.rule};
+  padding: 21% 7% 18%;
+}
+.text-cover-inner {
+  border-top: 1px solid ${cover.rule};
+  border-bottom: 1px solid ${cover.rule};
+  padding: 1.25em;
+}` : cover.style === 'tufte' ? `
+.text-cover { padding: 9% 12% 11%; }
+.text-cover-inner { display: flex; flex-direction: column; min-height: 24em; }
+.text-cover .book-author { margin: 0 0 4.5em; letter-spacing: 0.08em; }
+.text-cover .book-title { font-weight: 400; }
+.text-cover .cover-imprint { margin-top: auto; padding-top: 3em; }` : ''
+  const bodyStyle = layout.bodyMode === 'marginalia' ? `
+@media (min-width: 42em) {
+  .chapter-body > * { max-width: 70%; }
+  .chapter-body > .figure { max-width: none; }
+  .chapter-body > figure {
+    display: grid;
+    grid-template-columns: 70% minmax(0, 1fr);
+    column-gap: 1em;
+    max-width: none;
+    align-items: start;
+  }
+  .chapter-body > figure > img { margin-inline: auto; }
+  .chapter-body > figure > figcaption {
+    font-family: ${bookFontStack(layout.fonts.note)};
+    margin: 0 1em 0 0;
+    text-align: left;
+  }
+}` : layout.bodyMode === 'verse' ? `
+.chapter-body { max-width: 20em; margin-inline: auto; }
+.chapter-body p { white-space: pre-wrap; text-align: left; }` : layout.bodyMode === 'columns' ? `
+.chapter-title { border-bottom: 1px solid ${layout.rule}; padding-bottom: 0.75em; }
+@media (min-width: 48em), print {
+  .chapter-body { column-count: 2; column-gap: 1.8em; }
+  .chapter-body table, .chapter-body figure { break-inside: avoid; }
+}` : ''
+  return `/* ${settings.templateId} */
 html {
   font-size: 100%;
 }
 body {
   margin: 0 5%;
-  font-family: ${family};
-  line-height: ${theme.lineHeight};
-  color: #1a1a1a;
+  font-family: ${bookFontStack(layout.fonts.body)};
+  font-size: ${layout.bodySizePt / 10.5}em;
+  line-height: ${layout.lineHeight};
+  color: ${layout.foreground};
 }
 p {
-  margin: 0 0 ${theme.paragraphSpacing};
+  margin: 0 0 ${layout.paragraphGapEm}em;
+  text-align: justify;
   text-indent: ${indent};
 }
-body.frontmatter p,
-body.cover-page p,
+.frontmatter p,
+.cover-page p,
 .toc-page p,
 .chapter-synopsis p,
 figcaption,
@@ -255,10 +387,9 @@ th p {
   text-indent: 0;
 }
 h1, h2, h3, h4, h5, h6 {
-  font-family: ${headingFamily};
-  font-weight: ${theme.headingWeight};
+  font-family: ${headings};
+  font-weight: 700;
   line-height: 1.35;
-  text-align: ${theme.headingAlign};
   /* The gap above is always clearly larger than the gap below: that asymmetry
      is what attaches a heading to the text it introduces. */
   margin: 1.6em 0 0.6em;
@@ -270,16 +401,24 @@ h1 {
   page-break-before: always;
   break-before: page;
 }
-h2 { font-size: 1.5em; }
-h3 { font-size: 1.28em; }
-h4, h5, h6 { font-size: 1.1em; }
-/* A chapter opens the page, so it must not push itself down with a top margin. */
-h1.chapter-title {
-  margin-top: 0;
+h2 { font-size: ${BOOK_SECTION_SIZES[0]}em; }
+h3 { font-size: ${BOOK_SECTION_SIZES[1]}em; }
+h4, h5, h6 { font-size: ${BOOK_SECTION_SIZES[2]}em; }
+/* Padding preserves the opening space in a paginated reader. */
+.chapter-title {
+  font-size: ${layout.chapterSizeEm}em;
+  padding-top: ${layout.chapterTopEm / layout.chapterSizeEm}em;
+  margin: 0 0 ${layout.chapterBottomEm / layout.chapterSizeEm}em;
+  text-align: ${layout.align};
+  color: ${layout.accent};
   page-break-before: ${chapterBreak};
   break-before: ${chapterBreak};
+  overflow-wrap: anywhere;
 }
-body.frontmatter h1,
+.chapter-label, .chapter-caption { display: block; }
+${chapterStyle}
+${bodyStyle}
+.frontmatter h1,
 body.cover-page h1,
 body.toc-page h1,
 .volume-page h1,
@@ -294,13 +433,17 @@ a {
   text-decoration: none;
 }
 img {
+  display: block;
   max-width: 100%;
-  height: auto;
+  max-height: 100mm;
+  object-fit: contain;
+  margin-inline: auto;
 }
 figure {
   margin: 1.1em 0;
   text-align: center;
   text-indent: 0;
+  break-inside: avoid;
 }
 figcaption {
   margin-top: 0.4em;
@@ -315,13 +458,13 @@ table {
   font-size: 0.9em;
 }
 th, td {
-  border: 1px solid ${theme.tableBorder};
+  border: 1px solid ${layout.rule};
   padding: 0.35em 0.5em;
   text-align: left;
   vertical-align: top;
 }
 th {
-  background: ${theme.codeBackground};
+  background: #f4f5f5;
   font-weight: 600;
 }
 pre {
@@ -330,7 +473,7 @@ pre {
   word-wrap: break-word;
   margin: 1em 0;
   padding: 0.7em 0.8em;
-  background: ${theme.codeBackground};
+  background: #f4f5f5;
   border-radius: 3px;
   font-size: 0.85em;
   line-height: 1.5;
@@ -356,7 +499,7 @@ pre code {
 blockquote {
   margin: 1em 1.2em;
   padding-left: 0.9em;
-  border-left: 3px solid ${theme.tableBorder};
+  border-left: 3px solid ${layout.rule};
   color: #555555;
 }
 blockquote p {
@@ -364,7 +507,7 @@ blockquote p {
 }
 hr {
   border: none;
-  border-top: 1px solid ${theme.tableBorder};
+  border-top: 1px solid ${layout.rule};
   margin: 1.5em 0;
 }
 ul, ol {
@@ -385,8 +528,8 @@ li > ol {
 .callout {
   margin: 1em 0;
   padding: 0.7em 0.9em;
-  border-left: 4px solid ${theme.tableBorder};
-  background: ${theme.codeBackground};
+  border-left: 4px solid ${layout.rule};
+  background: #f4f5f5;
 }
 .callout-label {
   font-weight: 600;
@@ -396,7 +539,7 @@ li > ol {
 .note {
   margin: 1em 0;
   padding: 0.7em 0.9em;
-  border: 1px solid ${theme.tableBorder};
+  border: 1px solid ${layout.rule};
 }
 .note-title {
   font-weight: 600;
@@ -408,7 +551,7 @@ li > ol {
   padding: 1em;
   text-align: center;
   color: #777777;
-  border: 1px dashed ${theme.tableBorder};
+  border: 1px dashed ${layout.rule};
 }
 .missing-image {
   color: #888888;
@@ -449,39 +592,44 @@ body.cover-page {
   height: auto;
 }
 .text-cover {
-  min-height: 90vh;
-  padding: 16% 10% 10%;
+  padding: ${cover.style === 'monograph' ? '16% 12% 24%' : '26% 12%'};
   box-sizing: border-box;
-  text-align: center;
-}
-.text-cover .cover-brand {
-  margin-bottom: 3em;
-  font-size: 0.9em;
-  letter-spacing: 0.12em;
-  color: #777777;
-  text-indent: 0;
+  background: ${cover.background};
+  color: ${cover.foreground};
+  text-align: ${cover.style === 'plain' || cover.style === 'editorial' || cover.style === 'tufte' ? 'left' : 'center'};
 }
 .text-cover .book-title {
-  font-size: 2.4em;
+  font-size: ${cover.titleSizeEm}em;
   line-height: 1.35;
-  margin: 0 0 0.6em;
+  margin: 0 0 0.4em;
   page-break-before: auto;
+  break-before: auto;
+  overflow-wrap: anywhere;
+}
+.text-cover p {
+  text-align: inherit;
+  text-indent: 0;
 }
 .text-cover .book-subtitle {
-  font-size: 1.15em;
-  color: #555555;
-  text-indent: 0;
+  font-size: ${cover.style === 'songting' ? 2 : 1.25}em;
+  color: ${cover.muted};
 }
 .text-cover .book-author {
-  margin-top: 4em;
-  font-size: 1.05em;
-  text-indent: 0;
+  margin-top: ${cover.style === 'songting' || cover.style === 'monograph' ? 2.8 : 1.5}em;
+  font-size: ${cover.style === 'fiction' ? 1.6 : cover.style === 'songting' ? 1.5 : 1.1}em;
 }
+.text-cover-rule {
+  border: 0;
+  border-top: 1px solid ${cover.rule};
+  margin: 1.1em 0;
+}
+${coverStyle}
 .title-page {
   padding-top: 18%;
   text-align: center;
 }
 .title-page h1 {
+  font-size: 2.2em;
   margin-bottom: 0.5em;
 }
 .book-subtitle {
@@ -506,7 +654,7 @@ body.cover-page {
 .front-title {
   font-size: 1.4em;
   text-align: left;
-  border-bottom: 1px solid ${theme.tableBorder};
+  border-bottom: 1px solid ${layout.rule};
   padding-bottom: 0.4em;
 }
 .copyright-title {
@@ -525,7 +673,7 @@ body.cover-page {
 .chapter-synopsis {
   margin: 0 0 1.5em;
   padding: 0.6em 0.9em;
-  border-left: 3px solid ${theme.tableBorder};
+  border-left: 3px solid ${layout.rule};
   color: #555555;
   font-size: 0.95em;
 }
@@ -533,34 +681,19 @@ body.cover-page {
   margin-bottom: 0.4em;
 }
 .volume-page {
-  text-align: center;
+  text-align: ${layout.align};
 }
 .volume-page-inner {
   padding-top: 28%;
 }
 .volume-title {
-  font-size: 2.2em;
-  text-align: center;
+  font-size: ${BOOK_VOLUME_TITLE_SIZE_EM}em;
+  color: ${layout.accent};
+  text-align: ${layout.align};
   page-break-before: auto;
   break-before: auto;
 }
-.toc-page nav ol {
-  list-style: none;
-  padding-left: 0;
-  margin: 0.8em 0;
-}
-.toc-page nav ol ol {
-  padding-left: 1.5em;
-  margin: 0.3em 0;
-}
-.toc-page nav li {
-  margin: 0.45em 0;
-  text-indent: 0;
-}
-.toc-title {
-  page-break-before: auto;
-  break-before: auto;
-}
+${bookTocCss(layout)}
 `
 }
 
@@ -605,19 +738,15 @@ function mediaTypeOf(asset: ExportAsset): string {
 
 export async function buildEpubBook(input: BuildEpubBookInput): Promise<Blob> {
   const { book, settings, assets } = input
+  const layout = BOOK_TEMPLATES[settings.templateId]
   const lang = book.meta.language.trim() || 'zh-CN'
   const now = input.now || new Date()
   const identifier = identifierFor(book.meta, input.randomUUID)
   const modified = modifiedTimestamp(now)
 
-  let cover = settings.includeCover ? input.cover || null : null
-  if (settings.includeCover && !cover) {
-    cover = await createDefaultCover({
-      title: book.meta.title,
-      subtitle: book.meta.subtitle,
-      author: book.meta.author,
-      palette: COVER_PALETTES[settings.preset] || COVER_PALETTES.literary,
-    })
+  let cover = input.cover || null
+  if (!settings.frontMatterPages && settings.includeCover && !cover) {
+    cover = await createIllustratedCover(book.meta, settings.templateId)
   }
 
   const assetHrefs = new Map<ExportAsset, string>()
@@ -687,7 +816,7 @@ export async function buildEpubBook(input: BuildEpubBookInput): Promise<Blob> {
   const addChapter = async (chapter: BookChapter): Promise<EpubNavEntry> => {
     throwIfAborted(input.signal)
     const href = chapterHrefs.get(chapter.id) || `chapter-${pad(renderedChapters + 1)}.xhtml`
-    const page = chapterPage(chapter, lang, renderChapterBody)
+    const page = chapterPage(chapter, renderedChapters, layout, lang, renderChapterBody)
     pages.push({ ...page, id: href.replace(/\.xhtml$/, ''), href })
     renderedChapters += 1
     input.onChapter?.(renderedChapters, totalChapters)
@@ -698,50 +827,64 @@ export async function buildEpubBook(input: BuildEpubBookInput): Promise<Blob> {
     return { title: chapter.title, href }
   }
 
-  const includeVolumePages = book.options.includeVolumeTitles
-  const walkVolume = async (node: VolumeNode): Promise<EpubNavEntry[]> => {
-    let volumeHref = ''
-    if (includeVolumePages) {
-      volumeHref = volumeHrefs.get(node.volume.path) || ''
-      if (volumeHref) {
-        const page = volumePage(node.volume)
-        pages.push({ ...page, id: volumeHref.replace(/\.xhtml$/, ''), href: volumeHref })
-      }
+  const placement = pagePlacement(settings.frontMatterPages ?? [], book.chapters.map((chapter) => chapter.id), settings.pageOrder)
+  const userPages: PageFile[] = []
+  let userPageIndex = 0
+  const makeUserPage = (page: FrontMatterPage): PageFile => {
+    const asset = input.pageImages?.get(page.id)
+    const href = asset ? hrefFor(asset) : undefined
+    if (asset) usedImages.add(asset)
+    const file = userPageFile(page, userPageIndex, asset && href ? { href, width: asset.width, height: asset.height } : undefined)
+    userPageIndex += 1
+    return file
+  }
+  const addUserPages = (list: FrontMatterPage[]) => {
+    for (const page of list) {
+      const file = makeUserPage(page)
+      userPages.push(file)
+      pages.push(file)
     }
-    const chapterEntries: EpubNavEntry[] = []
-    for (const chapter of node.volume.chapters) chapterEntries.push(await addChapter(chapter))
-    const childEntries: EpubNavEntry[] = []
-    for (const child of node.children) childEntries.push(...(await walkVolume(child)))
-    if (includeVolumePages && volumeHref) {
-      return [{ title: node.volume.title, href: volumeHref, children: [...chapterEntries, ...childEntries] }]
-    }
-    return [...chapterEntries, ...childEntries]
   }
 
-  for (const chapter of book.rootChapters) navEntries.push(await addChapter(chapter))
-  for (const node of volumeTree(book.volumes)) navEntries.push(...(await walkVolume(node)))
+  const volumeEntries = new Map<string, EpubNavEntry[]>()
+  for (const section of bookSections(book)) {
+    if (section.kind === 'volume') {
+      const { volume } = section
+      const href = volumeHrefs.get(volume.path)
+      if (!href) continue
+      const page = volumePage(volume)
+      pages.push({ ...page, id: href.replace(/\.xhtml$/, ''), href })
+      const children: EpubNavEntry[] = []
+      volumeEntries.set(volume.path, children)
+      const parentEntries = volumeEntries.get(volume.parentPath) ?? navEntries
+      parentEntries.push({ title: volume.title, href, children })
+    } else {
+      addUserPages(placement.before.get(section.chapter.id) ?? [])
+      const entries = volumeEntries.get(section.chapter.volumePath) ?? navEntries
+      entries.push(await addChapter(section.chapter))
+    }
+  }
+  addUserPages(placement.end)
 
   if (pages.length === 0) throw new Error(nt('export.errorNoExportableContent'))
   throwIfAborted(input.signal)
 
-  const frontPages: PageFile[] = []
-  const coverPageFile = settings.includeCover ? coverPage(book, coverHref) : null
-  if (coverPageFile) frontPages.push({ ...coverPageFile, body: pageBodyToXhtml(coverPageFile, lang) })
-  const titleFile = titlePage(book)
-  if (!book.standalone) frontPages.push({ ...titleFile, body: pageBodyToXhtml(titleFile, lang) })
-  const copyright = copyrightPage(book)
-  if (!book.standalone) frontPages.push({ ...copyright, body: pageBodyToXhtml(copyright, lang) })
-  if (settings.includeSynopsisPage && book.meta.description) {
-    const synopsis = synopsisPage(book)
-    frontPages.push({ ...synopsis, body: pageBodyToXhtml(synopsis, lang) })
-  }
+  const frontPages = readingFrontPages(book, settings, coverHref)
+    .map(page => ({ ...page, body: pageBodyToXhtml(page, lang) }))
+  const frontUserPages = placement.front.map(page => {
+    const file = makeUserPage(page)
+    userPages.push(file)
+    return file
+  })
+  frontPages.push(...frontUserPages.map(page => ({ ...page, body: pageBodyToXhtml(page, lang) })))
+  const hasCoverPage = frontPages.some(page => page.id === 'cover-page')
   if (book.options.includeToc) {
     frontPages.push({
       id: 'toc',
       href: 'toc.xhtml',
-      title: '目录',
+      title: layout.toc.title,
       bodyClass: 'toc-page',
-      body: buildTocPageXhtml(navEntries, lang),
+      body: buildTocPageXhtml(navEntries, lang, layout.toc.title),
     })
   }
 
@@ -752,18 +895,11 @@ export async function buildEpubBook(input: BuildEpubBookInput): Promise<Blob> {
   pages.splice(0, 0, ...frontPages)
   const firstTextPage = pages.find((page) => page.bodyClass === 'chapter-page')
 
-  const frontNavEntries: EpubNavEntry[] = []
-  if (coverPageFile) frontNavEntries.push({ title: '封面', href: 'cover.xhtml' })
-  if (!book.standalone) {
-    frontNavEntries.push({ title: '扉页', href: 'titlepage.xhtml' })
-    frontNavEntries.push({ title: '版权信息', href: 'copyright.xhtml' })
-  }
-  if (settings.includeSynopsisPage && book.meta.description) {
-    frontNavEntries.push({ title: '内容简介', href: 'synopsis.xhtml' })
-  }
-  if (book.options.includeToc) frontNavEntries.push({ title: '目录', href: 'toc.xhtml' })
+  const frontNavEntries = frontPages.map(({ title, href }) => ({ title, href }))
   // Reader navigation gets the front matter; the printed 目录 page stays chapters-only.
-  const allNavEntries = [...frontNavEntries, ...navEntries]
+  const seenNav = new Set(frontNavEntries.map(entry => entry.href))
+  const bodyUserNav = userPages.filter(page => !seenNav.has(page.href)).map(({ title, href }) => ({ title, href }))
+  const allNavEntries = [...frontNavEntries, ...bodyUserNav, ...navEntries]
 
   const manifest: EpubManifestItem[] = [
     { id: 'nav', href: 'nav.xhtml', mediaType: 'application/xhtml+xml', properties: 'nav' },
@@ -791,12 +927,12 @@ export async function buildEpubBook(input: BuildEpubBookInput): Promise<Blob> {
   const spine: EpubSpineItem[] = pages.map((page) => ({ id: page.id }))
 
   const guide: EpubGuideReference[] = []
-  if (coverPageFile) guide.push({ type: 'cover', title: '封面', href: 'cover.xhtml' })
+  if (hasCoverPage) guide.push({ type: 'cover', title: '封面', href: 'cover.xhtml' })
   if (book.options.includeToc) guide.push({ type: 'toc', title: '目录', href: 'toc.xhtml' })
   if (firstTextPage) guide.push({ type: 'text', title: '正文', href: firstTextPage.href })
 
   const landmarks: { type: string; href: string; title: string }[] = []
-  if (coverPageFile) landmarks.push({ type: 'cover', href: 'cover.xhtml', title: '封面' })
+  if (hasCoverPage) landmarks.push({ type: 'cover', href: 'cover.xhtml', title: '封面' })
   if (book.options.includeToc) landmarks.push({ type: 'toc', href: 'toc.xhtml', title: '目录' })
   if (firstTextPage) landmarks.push({ type: 'bodymatter', href: firstTextPage.href, title: '正文' })
 
@@ -822,7 +958,7 @@ export async function buildEpubBook(input: BuildEpubBookInput): Promise<Blob> {
     guide,
   })
 
-  const nav = buildNavXhtml(allNavEntries, { lang, landmarks })
+  const nav = buildNavXhtml(allNavEntries, { lang, title: layout.toc.title, landmarks })
   const ncx = buildTocNcx({
     identifier,
     title: book.meta.title,

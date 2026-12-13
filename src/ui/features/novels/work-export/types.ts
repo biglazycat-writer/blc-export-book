@@ -2,7 +2,11 @@ import type { WorkExportFormat } from '../../../types/models'
 
 export type { WorkExportFormat }
 
-export type WorkExportPaper = 'a5' | 'a4' | 'b5' | '16k'
+export type BookTemplateId =
+  | 'basic-a4' | 'songting-book' | 'neat-book' | 'wonderous-book' | 'bookly-modern'
+  | 'tufte-book' | 'memoir-verse' | 'charged-ieee'
+
+export type WorkExportPaper = 'a6' | 'a5' | 'a4' | 'b5' | '16k'
 
 export interface WorkExportMargins {
   top: number
@@ -41,11 +45,6 @@ export interface WorkExportContentSettings {
    * 创建时间序。列表之外的章节按稿件原顺序排在末尾。
    */
   chapterOrder: string[]
-  includeSynopsis: boolean
-  includeVolumeTitles: boolean
-  includeChapterSynopsis: boolean
-  includeToc: boolean
-  skipEmpty: boolean
 }
 
 export type PageRuleStyle = 'none' | 'solid' | 'dashed' | 'double'
@@ -70,34 +69,82 @@ export interface PageFooterSettings extends PageBandSettings {
   pageNumberFormat: PageNumberFormat
 }
 
-/** 封面与页眉标志图。Data URL 只保存在本次排版会话与本地设置里。 */
+/** 封面素材保存在本次排版会话与本地设置里。 */
 export interface WorkExportBrandingSettings {
+  /** 旧版兼容字段；新界面使用 cover.backgroundDataUrl。 */
   coverDataUrl: string
   coverName: string
-  logoDataUrl: string
-  logoHeightMm: number
 }
 
-export type EpubPresetId = 'literary' | 'modern' | 'minimal' | 'technical'
+export type CoverTextAlign = 'left' | 'center' | 'right'
+
+/** 封面画布中的一个可拖动文本框，坐标均为画布百分比。 */
+export interface CoverTextBox {
+  id: string
+  text: string
+  x: number
+  y: number
+  width: number
+  fontFamily: string
+  fontSize: number
+  color: string
+  fontWeight: 400 | 500 | 600 | 700
+  align: CoverTextAlign
+  lineHeight: number
+}
+
+export interface WorkExportCoverDesign {
+  enabled: boolean
+  materialId?: BookTemplateId
+  backgroundDataUrl: string
+  backgroundName: string
+  backgroundColor: string
+  textBoxes: CoverTextBox[]
+}
+
+export type FrontMatterPageKind = 'title' | 'copyright' | 'synopsis' | 'author' | 'custom' | 'blank'
+
+/** 用户可自由添加、排序的正文前页面。 */
+export interface FrontMatterPage {
+  id: string
+  kind: FrontMatterPageKind
+  title: string
+  content: string
+  enabled: boolean
+  showHeader: boolean
+  showFooter: boolean
+  textBoxes?: CoverTextBox[]
+  /** Page design surface: every page can carry a background and positioned text. */
+  backgroundColor?: string
+  backgroundDataUrl?: string
+  backgroundName?: string
+  materialId?: BookTemplateId
+}
 
 export interface EpubExportSettings {
-  preset: EpubPresetId
+  templateId: BookTemplateId
+  pageOrder?: string[]
   paragraphIndent: 0 | 2
   chapterPageBreak: boolean
+  coverDesign?: WorkExportCoverDesign
+  frontMatterPages?: FrontMatterPage[]
   includeCover: boolean
+  includeTitlePage: boolean
+  includeCopyright: boolean
   includeSynopsisPage: boolean
 }
 
-export type DocxPresetId = 'manuscript' | 'publish' | 'modern'
-
 export interface DocxExportSettings {
-  preset: DocxPresetId
+  templateId: BookTemplateId
+  pageOrder?: string[]
   paper: WorkExportPaper
   marginsMm: WorkExportMargins
   bodyFont: string
   bodySizePt: number
   lineSpacing: number
   firstLineIndentChars: 0 | 2
+  coverDesign?: WorkExportCoverDesign
+  frontMatterPages?: FrontMatterPage[]
   includeCover: boolean
   includeTitlePage: boolean
   includeCopyright: boolean
@@ -105,12 +152,12 @@ export interface DocxExportSettings {
   header: PageHeaderSettings
   footer: PageFooterSettings
   chapterPageBreak: boolean
+  includeSynopsis: boolean
 }
 
-export type PdfPresetId = 'reading' | 'manuscript' | 'print'
-
 export interface PdfExportSettings {
-  preset: PdfPresetId
+  templateId: BookTemplateId
+  pageOrder?: string[]
   paper: WorkExportPaper
   marginsMm: PdfMargins
   gutterMm: number
@@ -119,6 +166,8 @@ export interface PdfExportSettings {
   lineSpacing: number
   firstLineIndentChars: 0 | 2
   justify: boolean
+  coverDesign?: WorkExportCoverDesign
+  frontMatterPages?: FrontMatterPage[]
   includeCover: boolean
   includeTitlePage: boolean
   includeCopyright: boolean
@@ -126,29 +175,30 @@ export interface PdfExportSettings {
   header: PageHeaderSettings
   footer: PageFooterSettings
   chapterStart: 'next' | 'recto'
-  includeChapterSynopsis: boolean
   watermark: string
 }
 
 export interface WorkExportSettings {
   lastFormat: WorkExportFormat
+  templateId: BookTemplateId
   common: WorkExportCommonSettings
   content: WorkExportContentSettings
   branding: WorkExportBrandingSettings
-  epub: EpubExportSettings
-  docx: DocxExportSettings
-  pdf: PdfExportSettings
+  cover: WorkExportCoverDesign
+  frontMatterPages: FrontMatterPage[]
+  pageOrder: string[]
 }
 
 /** Stored settings migration input: every section may be a partial object. */
 export interface WorkExportSettingsPatch {
   lastFormat?: WorkExportFormat
+  templateId?: BookTemplateId
   common?: Partial<WorkExportCommonSettings>
   content?: Partial<WorkExportContentSettings>
   branding?: Partial<WorkExportBrandingSettings>
-  epub?: Partial<EpubExportSettings>
-  docx?: Partial<DocxExportSettings>
-  pdf?: Partial<PdfExportSettings>
+  cover?: Partial<WorkExportCoverDesign>
+  frontMatterPages?: FrontMatterPage[]
+  pageOrder?: string[]
 }
 
 export interface WorkExportCover {
@@ -177,6 +227,7 @@ export interface BookContentOptions {
   includeVolumeTitles: boolean
   includeChapterSynopsis: boolean
   includeToc: boolean
+  preserveVerseLines?: boolean
 }
 
 export interface BookChapter {

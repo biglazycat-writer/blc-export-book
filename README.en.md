@@ -1,32 +1,29 @@
-# Typeset Export (blc-export-book)
+# BigLazyCat Writer Book Export
 
 [简体中文](README.md) | **English**
 
-A BigLazyCat Writer plugin that turns a single article or a whole folder into print-ready, shareable documents.
-
-| Target | Formats |
-| --- | --- |
-| Single article | PDF, Word `.docx`, HTML, PNG, EPUB |
-| Book from a folder | EPUB, PDF, Word `.docx`, HTML |
-
-Requires BigLazyCat Writer **0.4.5 or newer** (plugin API 1, revision 3).
-
-## Highlights
-
-- **Typesetting settings**: paper, font size, line spacing, margins, headers and footers, page numbers, cover and table of contents — stored in the plugin's workspace storage;
-- **Image designer**: long images, poster ratios, four layouts and LXGW WenKai color themes;
-- **Canvas & mind maps**: rendered from the original `.canvas` / `.xmind` files, keeping layout, connectors, icons and formulas;
-- **Offline bundle**: the Typst engine and all fonts ship with the plugin — nothing is downloaded at runtime;
-- **Reliable large-file saves**: streamed to a temporary file in chunks and swapped in only after the write completes.
+A BigLazyCat Writer plugin for turning a folder or a single long document into an EPUB, PDF, Word or HTML book.
 
 ## Install & use
 
-1. Import the `.tgz` from GitHub Releases via "Plugin center → Install plugin → Plugin package"; no dependency setup or build required;
-2. **Article export**: open 「排版导出」 (Typeset Export) from the article editor. The export captures unsaved changes as they are; to pick up later edits, reopen it from the article;
-3. **Book export**: right-click a folder (or the workspace root) in the creation area and choose 「排版导出」; opening from a file uses its containing folder;
-4. The save location comes from the system save dialog.
+1. Download a plugin package from [GitHub Releases](https://github.com/biglazycat-writer/blc-export-book/releases) and import it in BigLazyCat Writer's plugin center.
+2. Right-click a folder, a document or the workspace root and choose 「制作书籍」 (Make a book). Starting from the sidebar or plugin center, pick a folder or a single document.
+3. Pick a book template, fill in the title and author, and choose a format. You can reorder pages and chapters and design your own pages.
 
-Chapter selection and ordering live in the typesetting workbench; folder exports include saved articles from subfolders. When opened from the command palette or the plugin center, you can browse first and pick a folder with "选择此文件夹制作书籍" (choose this folder).
+A folder book uses every saved document in its subtree; a single-document book uses that one long article as its only chapter. Save your edits before opening a new book session. Host and plugin API requirements are declared in [package.json](package.json).
+
+A single document can also be made into a book. For a quick document-only export, the host's native 「导出文稿」 (Export document) command remains available.
+
+## Highlights
+
+- Select and reorder chapters. The template sets up volume headings and the table of contents.
+- Use the same book design in PDF, Word, EPUB and HTML, from the chapter openings to the cover.
+- Choose from eight previewed layouts, including margin notes, A6 verse and two-column research layouts.
+- A leading H1 becomes the chapter title, is removed from the body, and updates the table of contents and running headers.
+- Include canvas and mind map drawings from their original files, with connectors, icons and formulas.
+- Keep book settings in the workspace for later editing.
+- Make books offline with Typst and fonts bundled inside the plugin.
+- Save large files in chunks and replace the destination only when the write is complete.
 
 ## Development
 
@@ -34,6 +31,7 @@ Chapter selection and ordering live in the typesetting workbench; folder exports
 npm ci              # install dependencies (SDK locked as a vendor artifact)
 npm run build       # typecheck + build
 npm test            # backend integration tests + UI unit tests
+npm run check:browser # real book exports, folder navigation and offline assets
 npm run package     # produces dist-package/blc-export-book-<version>.tgz plus SHA-256
 ```
 
@@ -41,11 +39,14 @@ npm run package     # produces dist-package/blc-export-book-<version>.tgz plus S
 - `scripts/check-browser.mjs` drives the production build end-to-end with a local Chrome (set `BLC_BROWSER` to choose the browser); output lands in `.vite/browser-check/`;
 - Releases: push a `v*` tag and GitHub Actions builds, tests, packages and publishes the Release.
 
-## Known limitations
+## Documentation
 
-- Word font rendering depends on the reading app; PDFs embed the typesetting fonts;
-- Native Wails menu entries and cross-platform WebView acceptance are still in progress — see [docs/migration-status.md](docs/migration-status.md).
+See the [book templates](docs/book-templates.md) for each layout's source and intended use.
+
+The [book verification record](docs/migration-status.md) describes how the plugin handles source documents. Release history is in the [changelog](CHANGELOG.md).
 
 ## Choosing feature locations
 
-Open plugin details in BigLazyCat Writer to choose where each declared feature appears. This plugin defines its features and supported locations in `contributes.features`; users choose among those locations. See the SDK [feature reference](https://github.com/biglazycat-writer/blc-plugin-sdk/blob/main/FEATURES.md) for the declaration format.
+Plugin details lets you place Make a book in the resource menu or sidebar, hide it or restore the default. See the SDK [feature reference](https://github.com/biglazycat-writer/blc-plugin-sdk/blob/main/FEATURES.md) for the declaration format.
+
+Word's font appearance depends on the reading app. Native WebView and platform coverage is documented in the [verification record](docs/migration-status.md#验证边界).

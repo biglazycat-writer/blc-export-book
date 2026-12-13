@@ -29,6 +29,18 @@ describe('typeset manuscript scope', () => {
     expect(JSON.stringify(resolve.mock.calls)).not.toContain('missing')
   })
 
+  it('prepares a chosen preview chapter and resolves only its embedded resources', async () => {
+    const settings = createDefaultWorkExportSettings({ title: '书稿' })
+    const loaded = await loadWorkExportBook({ novelId: 'work', manuscript: source(), settings, previewChapterId: 'other' })
+    expect(loaded.book.chapters.map(chapter => chapter.id)).toEqual(['other'])
+    expect(loaded.manuscript.chapters.map(chapter => chapter.id)).toEqual(['other'])
+    expect(resolve).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(resolve.mock.calls)).toContain('missing')
+
+    const whole = await loadWorkExportBook({ novelId: 'work', manuscript: source(), settings })
+    expect(whole.book.chapters.map(chapter => chapter.id)).toEqual(['selected', 'other'])
+  })
+
   it('an empty selection cannot export the entire source', async () => {
     const settings = createDefaultWorkExportSettings({ title: '书稿' })
     settings.content.scopeType = 'chapters'

@@ -9,7 +9,8 @@ import {
   WORK_EXPORT_AUTHOR_KEY,
   WORK_EXPORT_SETTINGS_KEY,
 } from './settings'
-import { applyPdfPreset, createDefaultWorkExportSettings } from './presets'
+import { createDefaultWorkExportSettings } from './presets'
+import { mergeWorkExportSettings } from './settings'
 
 class MemoryStorage implements Storage {
   private data = new Map<string, string>()
@@ -54,7 +55,7 @@ describe('work export settings storage', () => {
     const settings = loadWorkExportSettings('novel-1', defaultsInput, storage)
     expect(settings.common.title).toBe('默认书名')
     expect(settings.lastFormat).toBe('epub')
-    expect(settings.docx.preset).toBe('manuscript')
+    expect(settings.templateId).toBe('basic-a4')
   })
 
   it('saves and restores per-collection settings without a cover', () => {
@@ -62,7 +63,7 @@ describe('work export settings storage', () => {
     const settings = createDefaultWorkExportSettings(defaultsInput)
     settings.lastFormat = 'pdf'
     settings.common.subtitle = '副标题'
-    settings.pdf = applyPdfPreset('print')
+    settings.templateId = 'bookly-modern'
     settings.content.scopeType = 'chapters'
     settings.content.chapterIds = ['ch-1']
     expect(saveWorkExportSettings('novel-1', settings, defaultsInput.title, storage)).toBe(true)
@@ -70,8 +71,7 @@ describe('work export settings storage', () => {
     const loaded = loadWorkExportSettings('novel-1', defaultsInput, storage)
     expect(loaded.lastFormat).toBe('pdf')
     expect(loaded.common.subtitle).toBe('副标题')
-    expect(loaded.pdf.preset).toBe('print')
-    expect(loaded.pdf.paper).toBe('16k')
+    expect(loaded.templateId).toBe('bookly-modern')
     expect(loaded.content.chapterIds).toEqual(['ch-1'])
     expect(storage.getItem(WORK_EXPORT_SETTINGS_KEY)).not.toContain('data:image')
   })
@@ -117,6 +117,18 @@ describe('work export settings storage', () => {
     expect(loadWorkExportSettings('novel-1', defaultsInput, storage).common.title).toBe('默认书名')
     storage.setItem(WORK_EXPORT_SETTINGS_KEY, JSON.stringify({ version: 99, entries: {} }))
     expect(loadWorkExportSettings('novel-1', defaultsInput, storage).common.title).toBe('默认书名')
+  })
+
+  it('migrates the former upload cover and inferred front pages into independent settings', () => {
+    const defaults = createDefaultWorkExportSettings(defaultsInput)
+    const legacyImage = 'data:image/png;base64,AAAA'
+    const migrated = mergeWorkExportSettings({
+      common: { ...defaults.common, publisher: '旧出版社', description: '旧简介' },
+      branding: { coverDataUrl: legacyImage, coverName: '旧封面.png' },
+    }, defaults)
+    expect(migrated.cover.backgroundDataUrl).toBe(legacyImage)
+    expect(migrated.branding.coverDataUrl).toBe(legacyImage)
+    expect(migrated.frontMatterPages.map(page => page.kind)).toEqual(['custom', 'copyright', 'synopsis'])
   })
 
   it('filters stale chapter ids and falls back to all when none remain', () => {

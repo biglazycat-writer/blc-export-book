@@ -136,6 +136,8 @@ export interface DocxImageBoxInput {
   intrinsic: ImagePixelSize
   /** 可用宽度上限（px）。 */
   limit: number
+  /** 可用高度上限（px）；书籍版心图片用它避免单图挤掉整页正文。 */
+  maxHeight?: number
   /** 一点尺寸都拿不到时的兜底比例（高 / 宽）。 */
   fallbackRatio?: number
 }
@@ -165,7 +167,12 @@ export function docxImageBox(input: DocxImageBoxInput): ImagePixelSize {
 
   // 没有缩放属性时，图片按原始像素宽参与排版；超过可用宽度才收窄。
   const naturalWidth = attrWidth > 0 ? attrWidth : intrinsicWidth > 0 ? intrinsicWidth : limit
-  const width = Math.max(1, Math.min(Math.round(naturalWidth), limit))
+  const scale = Math.min(
+    1,
+    limit / naturalWidth,
+    positive(input.maxHeight) > 0 ? positive(input.maxHeight) / (naturalWidth * ratio) : 1,
+  )
+  const width = Math.max(1, Math.round(naturalWidth * scale))
   return { width, height: Math.max(1, Math.round(width * ratio)) }
 }
 

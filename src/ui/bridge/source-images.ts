@@ -1,12 +1,13 @@
-import {storedDocFromRaw} from '../lib/content-model';
+import { bookSourceDocument, isPlainTextSource } from '../lib/book-source-content';
 type Node={type?:string;text?:string;attrs?:Record<string,unknown>;content?:Node[]};
-export function sourceWordCount(raw:string):number {
+export function sourceWordCount(raw:string,path:string):number {
   const count=(node:Node):number=>(node.text?.replace(/\s/g,'').length||0)+(node.content||[]).reduce((total,child)=>total+count(child),0);
-  return count(storedDocFromRaw(raw) as Node);
+  return count(bookSourceDocument(raw,path) as Node);
 }
 /** Resolve saved Markdown image paths before combining chapters from different folders. */
 export function resolveSourceImages(raw:string,documentPath:string,workspaceId:string):string {
-  const doc=storedDocFromRaw(raw) as Node;
+  if (isPlainTextSource(documentPath)) return raw;
+  const doc=bookSourceDocument(raw,documentPath) as Node;
   let changed=false;
   const visit=(node:Node)=>{
     const src=node.type==='image'&&typeof node.attrs?.src==='string'?node.attrs.src:'';

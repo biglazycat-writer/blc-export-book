@@ -14,7 +14,6 @@ import {
   type TypstCompileInput,
   type TypstShadowAsset,
 } from './typst-runtime'
-import { COVER_PALETTES } from './cover'
 import { formulaKey } from './assets'
 import { throwIfAborted } from './progress'
 
@@ -23,6 +22,7 @@ export interface BuildPdfBookInput {
   settings: PdfExportSettings
   assets: Pick<BookAssets, 'images' | 'mermaid' | 'formulas'>
   cover?: ExportAsset | null
+  pageImages?: Map<string, ExportAsset>
   /** Header logo, already normalized to a raster asset. */
   logo?: { asset: ExportAsset; heightMm: number } | null
   includeSynopsis?: boolean
@@ -40,12 +40,6 @@ function safeAssetName(asset: ExportAsset): string {
       .replace(/^\.+/, '')
       .slice(0, 120) || 'asset'
   )
-}
-
-function defaultCoverPalette(settings: PdfExportSettings) {
-  if (settings.preset === 'print') return COVER_PALETTES.technical
-  if (settings.preset === 'manuscript') return COVER_PALETTES.minimal
-  return COVER_PALETTES.literary
 }
 
 export interface TypstAssetRegistry {
@@ -111,6 +105,8 @@ export async function buildPdfBook(input: BuildPdfBookInput): Promise<Uint8Array
 
   let coverPath: string | null = null
   if (settings.includeCover && input.cover) coverPath = register(input.cover).path
+  const pagePaths = new Map<string, string>()
+  for (const [id, asset] of input.pageImages ?? []) pagePaths.set(id, register(asset).path)
   const branding = input.logo
     ? { path: register(input.logo.asset).path, heightMm: input.logo.heightMm }
     : null
@@ -122,7 +118,7 @@ export async function buildPdfBook(input: BuildPdfBookInput): Promise<Uint8Array
     contentWidthPt: typstContentWidthPt(settings),
     includeSynopsis: input.includeSynopsis,
     coverPath,
-    coverPalette: defaultCoverPalette(settings),
+    pagePaths,
     branding,
     imageSrc,
     mermaidSrc,
@@ -133,7 +129,7 @@ export async function buildPdfBook(input: BuildPdfBookInput): Promise<Uint8Array
   throwIfAborted(input.signal)
 
   input.onCompile?.()
-  const compile = input.compile || ((payload) => compileTypstPdf(payload, settings.bodyFont))
+  const compile = input.compile || ((payload) => compileTypstPdf(payload, settings.bodyFont, input.signal))
   const bytes = await compile({
     main: source.main,
     chapters: source.chapters,

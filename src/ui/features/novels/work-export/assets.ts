@@ -62,13 +62,17 @@ export function parseDataUrl(value: string): { mime: string; bytes: Uint8Array }
   }
 }
 
-export function bytesToDataUrl(bytes: Uint8Array, mime: string): string {
+export function bytesToBase64(bytes: Uint8Array): string {
   let binary = ''
-  const chunk = 0x8000
+  const chunk = 8192
   for (let i = 0; i < bytes.length; i += chunk) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
   }
-  return `data:${mime};base64,${btoa(binary)}`
+  return btoa(binary)
+}
+
+export function bytesToDataUrl(bytes: Uint8Array, mime: string): string {
+  return `data:${mime};base64,${bytesToBase64(bytes)}`
 }
 
 function readUint32(bytes: Uint8Array, offset: number): number {

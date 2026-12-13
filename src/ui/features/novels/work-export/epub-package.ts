@@ -140,7 +140,8 @@ function navList(entries: EpubNavEntry[]): string {
   const items = entries
     .map((entry) => {
       const child = entry.children && entry.children.length > 0 ? navList(entry.children) : ''
-      return `      <li><a href="${escapeXml(entry.href)}">${escapeXml(entry.title)}</a>${child}</li>`
+      const kind = child ? 'toc-volume' : 'toc-chapter'
+      return `      <li class="${kind}"><a href="${escapeXml(entry.href)}">${escapeXml(entry.title)}</a>${child}</li>`
     })
     .join('\n')
   return `\n    <ol>\n${items}\n    </ol>\n  `
@@ -171,9 +172,9 @@ export function buildNavXhtml(entries: EpubNavEntry[], options: NavOptions): str
   return xhtmlPage({ title, lang: options.lang, body, bodyClass: 'toc-page' })
 }
 
-export function buildTocPageXhtml(entries: EpubNavEntry[], lang: string): string {
-  const body = `<nav epub:type="toc" id="toc">\n  <h1 class="toc-title">目录</h1>${navList(entries)}\n</nav>`
-  return xhtmlPage({ title: '目录', lang, body, bodyClass: 'toc-page' })
+export function buildTocPageXhtml(entries: EpubNavEntry[], lang: string, title = '目录'): string {
+  const body = `<nav epub:type="toc" id="toc">\n  <h1 class="toc-title">${escapeXml(title)}</h1>${navList(entries)}\n</nav>`
+  return xhtmlPage({ title, lang, body, bodyClass: 'toc-page' })
 }
 
 function navDepth(entries: EpubNavEntry[]): number {

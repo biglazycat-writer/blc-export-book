@@ -15,6 +15,8 @@ describe('export progress', () => {
     expect(stagePercent('chapters', 24, 24)).toBe(75)
     expect(stagePercent('compile')).toBe(75)
     expect(stagePercent('save')).toBe(95)
+    expect(stagePercent('save', 1, 2)).toBe(97)
+    expect(stagePercent('save', 2, 2)).toBe(99)
   })
 
   it('never overshoots a stage', () => {

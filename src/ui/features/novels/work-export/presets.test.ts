@@ -1,60 +1,66 @@
 import '../test-i18n'
 import { describe, expect, it } from 'vitest'
 import {
-  applyDocxPreset,
-  applyPdfPreset,
   createDefaultWorkExportSettings,
   isValidIsbn,
   isValidPublicationDate,
-  isDocxPresetModified,
-  normalizeDocxSettings,
-  normalizePdfSettings,
   parseKeywords,
   validateWorkExportSettings,
 } from './presets'
 import { mergeWorkExportSettings } from './settings'
+import { BOOK_TEMPLATES, resolveBookStructure, resolveDocxSettings, resolveEpubSettings, resolvePdfSettings } from './book-templates'
+import type { BookTemplateId } from './types'
 
-describe('export presets', () => {
+describe('book template defaults', () => {
   it('creates EPUB defaults for a collection and PDF defaults for standalone content', () => {
     const collection = createDefaultWorkExportSettings({ title: '书', author: '作者', today: '2026-10-20' })
     expect(collection.lastFormat).toBe('epub')
-    expect(collection.common.rights).toBe('© 2026 作者。保留所有权利。')
+    expect(collection.common.rights).toBe('')
     expect(collection.common.publicationDate).toBe('2026-10-20')
 
     const standalone = createDefaultWorkExportSettings({ title: '文章', standalone: true })
     expect(standalone.lastFormat).toBe('pdf')
   })
 
-  it('applies the Word manuscript preset and detects edits', () => {
-    const settings = applyDocxPreset('manuscript')
-    expect(settings.paper).toBe('a4')
-    expect(settings.bodySizePt).toBe(12)
-    expect(isDocxPresetModified(settings)).toBe(false)
-    expect(isDocxPresetModified({ ...settings, bodySizePt: 11 })).toBe(true)
-  })
-
-  it('clamps out-of-range numeric fields', () => {
-    const docx = normalizeDocxSettings({ ...applyDocxPreset('publish'), bodySizePt: 40, lineSpacing: 0.5, marginsMm: { top: 1, right: 80, bottom: 22, left: 22 } })
-    expect(docx.bodySizePt).toBe(16)
-    expect(docx.lineSpacing).toBe(1.2)
-    expect(docx.marginsMm.top).toBe(10)
-    expect(docx.marginsMm.right).toBe(50)
-
-    const pdf = normalizePdfSettings({ ...applyPdfPreset('print'), gutterMm: 99 })
-    expect(pdf.gutterMm).toBe(20)
-  })
-
-  it('round-trips presets through the settings merger', () => {
+  it.each(Object.keys(BOOK_TEMPLATES) as BookTemplateId[])('resolves the same book design for PDF, Word and reading CSS (%s)', templateId => {
     const defaults = createDefaultWorkExportSettings({ title: '书' })
-    const merged = mergeWorkExportSettings(
-      { lastFormat: 'docx', docx: { preset: 'modern', lineSpacing: 2 } },
-      defaults,
-    )
-    expect(merged.lastFormat).toBe('docx')
-    expect(merged.docx.preset).toBe('modern')
-    expect(merged.docx.bodyFont).toBe('微软雅黑')
-    expect(merged.docx.lineSpacing).toBe(2)
-    expect(merged.docx.firstLineIndentChars).toBe(0)
+    const settings = mergeWorkExportSettings({ lastFormat: 'docx', templateId }, defaults)
+    const pdf = resolvePdfSettings(settings)
+    const docx = resolveDocxSettings(settings)
+    const epub = resolveEpubSettings(settings)
+    const style = BOOK_TEMPLATES[templateId]
+
+    expect(settings.lastFormat).toBe('docx')
+    expect(pdf.templateId).toBe(templateId)
+    expect(docx.templateId).toBe(templateId)
+    expect(epub.templateId).toBe(templateId)
+    expect(pdf.paper).toBe(style.paper)
+    expect(docx.paper).toBe(style.paper)
+    expect(pdf.bodyFont).toBe(docx.bodyFont)
+    expect(pdf.bodySizePt).toBe(docx.bodySizePt)
+    expect(pdf.lineSpacing).toBe(docx.lineSpacing)
+    expect(docx.marginsMm.left).toBe(pdf.marginsMm.inside)
+    expect(docx.firstLineIndentChars).toBe(epub.paragraphIndent)
+    expect(pdf.firstLineIndentChars).toBe(epub.paragraphIndent)
+    expect([pdf.includeCover, docx.includeCover, epub.includeCover]).toEqual([false, false, false])
+    expect(pdf.frontMatterPages?.[0]?.title).toBe('封面')
+    expect([pdf.includeTitlePage, docx.includeTitlePage, epub.includeTitlePage]).toEqual([false, false, false])
+    expect(pdf.includeToc).toBe(true)
+    expect(pdf.header).toEqual(style.runningHeader)
+    expect(docx.footer.pageNumberPosition).toBe(style.folioPosition)
+    expect(resolveBookStructure(settings, true)).toMatchObject({ includeCover: false, includeToc: false, includeTitlePage: false })
+    expect(resolveBookStructure({ ...settings, templateId: 'charged-ieee' }).includeChapterSynopsis).toBe(true)
+    expect(resolveBookStructure({ ...settings, templateId: 'tufte-book' }).includeChapterSynopsis).toBe(false)
+    expect(resolveBookStructure(settings).includeCopyright).toBe(false)
+    settings.common.publisher = '出版机构'
+    expect(resolveBookStructure(settings).frontMatterPages.map(page => page.title)).toEqual(['封面'])
+    expect(resolveBookStructure(settings).includeCopyright).toBe(false)
+  })
+
+  it('uses the default template when settings have no valid selection', () => {
+    const defaults = createDefaultWorkExportSettings({ title: '书' })
+    const stored = JSON.parse('{"templateId":"unknown"}')
+    expect(mergeWorkExportSettings(stored, defaults).templateId).toBe('basic-a4')
   })
 })
 

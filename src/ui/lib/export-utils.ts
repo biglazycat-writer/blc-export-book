@@ -33,6 +33,10 @@ export interface DocxBookRenderContext {
   headingOffset?: number
   /** 版心宽度（px），图片不能超过它。 */
   maxImageWidth?: number
+  /** 版心高度（px），书籍插图不应独占整页。 */
+  maxImageHeight?: number
+  sectionFont?: string
+  captionFont?: string
   formulas?: Map<string, DocxFormulaImage>
 }
 
@@ -123,9 +127,11 @@ function renderDocxRuns(node: any, template: DocxStyleTemplate, options?: { ital
       const formula = docxBookRenderContext.formulas?.get(docxFormulaKey(latex, display));
       if (formula) {
         const ceiling = docxBookRenderContext.maxImageWidth ?? 520;
+        const heightCeiling = docxBookRenderContext.maxImageHeight;
         const naturalWidth = Math.max(1, Math.round(formula.width / 2));
         const naturalHeight = Math.max(1, Math.round(formula.height / 2));
-        const width = Math.min(naturalWidth, ceiling);
+        const scale = Math.min(1, ceiling / naturalWidth, heightCeiling ? heightCeiling / naturalHeight : 1);
+        const width = Math.max(1, Math.round(naturalWidth * scale));
         const height = Math.max(1, Math.round(naturalHeight * (width / naturalWidth)));
         runs.push(new ImageRun({ data: formula.data, transformation: { width, height }, type: "png" }));
       } else if (latex) {
@@ -193,11 +199,13 @@ function renderHeading(node: any, template: DocxStyleTemplate): Paragraph {
     5: template.headingSizes.h3,
     6: template.headingSizes.h3,
   };
+  const sectionFont = docxBookRenderContext.sectionFont ?? template.headingFont
 
   return new Paragraph({
     children: renderDocxRuns(node, template, {
       size: headingSizeMap[level] || template.headingSizes.h3,
       color: template.headingColor || template.bodyColor,
+      ...(sectionFont !== template.headingFont ? { font: sectionFont } : {}),
     }),
     heading: headingLevelMap[level] || HeadingLevel.HEADING_1,
     alignment: paragraphAlignment(node),
@@ -407,6 +415,7 @@ function renderImage(
 
   const imageCeiling = docxBookRenderContext.maxImageWidth ?? maxWidth;
   const limit = Math.max(60, Math.min(imageCeiling, Math.round(maxWidth)));
+  const heightLimit = docxBookRenderContext.maxImageHeight;
   // TipTap 的 image 节点只有手动拖过缩放手柄才带 width/height，绝大多数图两个属性都是
   // null —— 以前这里用 0.62 猜高度，于是所有没拖过的图都被压成同一个 1.61:1 的方块
   // （宽表格截图变成竖条纹）。没有属性时按图片自己的像素比走。
@@ -415,6 +424,7 @@ function renderImage(
     attrHeight: Number(node.attrs?.height),
     intrinsic: imagePixelSize(imageData),
     limit,
+    maxHeight: heightLimit,
   });
   const imageRun = new ImageRun({
     data: imageData,
@@ -436,7 +446,7 @@ function renderImage(
   if (caption) {
     paragraphs.push(
       new Paragraph({
-        children: [new TextRun({ text: caption, size: Math.max(16, template.bodySize - 4), color: "666666" })],
+        children: [new TextRun({ text: caption, font: docxBookRenderContext.captionFont ?? template.bodyFont, size: Math.max(16, template.bodySize - 4), color: "666666" })],
         alignment,
         spacing: { before: 0, after: 160 },
       })
@@ -444,6 +454,16 @@ function renderImage(
   }
 
   return paragraphs;
+}
+
+export function renderDocxImageBlock(
+  node: any,
+  imageMap: Map<string, Uint8Array>,
+  template: DocxStyleTemplate,
+  figureIndex: number | null,
+  maxWidth = 520,
+): Paragraph[] {
+  return renderImage(node, imageMap, template, figureIndex, maxWidth);
 }
 
 /** docx 只认不带 # 的六位大写十六进制。 */
@@ -491,7 +511,7 @@ function dataUrlToBytes(dataUrl: string): Uint8Array {
 
 /** mermaid 位图插成居中图片；宽度上限与 renderImage 一致，超宽图等比缩到页面里。 */
 function renderMermaidParagraphs(png: MermaidPng): Paragraph[] {
-  const limit = 520;
+  const limit = docxBookRenderContext.maxImageWidth ?? 520;
   const width = Math.min(png.width, limit);
   const height = Math.max(1, Math.round(png.height * (width / png.width)));
   return [

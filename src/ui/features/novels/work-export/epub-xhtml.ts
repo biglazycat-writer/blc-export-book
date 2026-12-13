@@ -165,7 +165,8 @@ function renderImage(node: XhtmlJsonNode, options: XhtmlRenderOptions): string {
     node.attrs?.caption,
     options.figureNumbers?.get(node) ?? null,
   )
-  const image = `<img src="${escapeXml(href)}" alt="${escapeXml(alt)}"/>`
+  const imageClass = node.type === 'resizableImage' ? 'book-image is-resizable' : 'book-image'
+  const image = `<img class="${imageClass}" src="${escapeXml(href)}" alt="${escapeXml(alt)}"/>`
   if (caption) {
     return `<figure class="figure">${image}<figcaption>${escapeXml(caption)}</figcaption></figure>`
   }

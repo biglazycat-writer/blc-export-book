@@ -1,4 +1,5 @@
-import { storedDocFromRaw } from '../../../lib/content-model'
+import { bookSourceDocument } from '../../../lib/book-source-content'
+import { numberedChapterKey } from '../../../lib/numbered-chapter'
 import type {
   WorkExportChapter,
   WorkExportManuscript,
@@ -8,6 +9,7 @@ import { parseKeywords } from './presets'
 import { nt } from '../nt'
 import type {
   BookChapter,
+  BookContentOptions,
   BookMetadata,
   BookVolume,
   WorkBookModel,
@@ -118,18 +120,82 @@ export function stripManualFirstLineIndent(
 }
 
 /**
- * Drop a leading H1 that repeats the chapter title. Older chapters often saved
- * the title into the body as well; printing both is the most visible export bug.
+ * A workspace markdown file opens with YAML front matter (`id`, `revision`,
+ * `synopsis`, …), which the parser keeps as a `rawMarkdown` node at the top of
+ * the document. It never prints, but it does sit in front of the chapter's
+ * first heading — so anything looking for "the first block of the chapter" has
+ * to step over it, together with the blank paragraphs an editor may leave.
+ */
+function isLeadingDecoration(node: JsonNode | undefined): boolean {
+  if (!node) return false
+  if (node.type === 'rawMarkdown') return true
+  return node.type === 'paragraph' && isJsonDocEmpty(node)
+}
+
+function leadingContentStart(content: JsonNode[]): number {
+  let index = 0
+  while (index < content.length && isLeadingDecoration(content[index])) index++
+  return index
+}
+
+/**
+ * Drop a repeated heading, including the first line of a numbered text chapter.
  */
 export function stripDuplicateLeadingHeading(
   doc: Record<string, unknown>,
   title: string,
 ): Record<string, unknown> {
   const content = Array.isArray(doc.content) ? (doc.content as JsonNode[]) : []
-  const first = content[0]
-  if (!first || first.type !== 'heading') return doc
-  if (!sameTitle(jsonText(first), title)) return doc
-  return { ...doc, content: content.slice(1) }
+  const index = leadingContentStart(content)
+  const first = content[index]
+  if (!first) return doc
+  const head = content.slice(0, index)
+  const tailOf = (body: JsonNode[]) => ({ ...doc, content: [...head, ...body] })
+  if (first.type === 'heading') {
+    return sameTitle(jsonText(first), title) ? tailOf(content.slice(index + 1)) : doc
+  }
+  const chapterKey = numberedChapterKey(title)
+  if (first.type !== 'paragraph' || !chapterKey) return doc
+
+  const inlines = first.content ?? []
+  const lineEnd = inlines.findIndex(node => node.type === 'hardBreak' || /\r?\n/.test(node.text ?? ''))
+  const before = lineEnd === -1 ? inlines : inlines.slice(0, lineEnd)
+  const ending = lineEnd === -1 ? undefined : inlines[lineEnd]
+  const lineParts = ending?.text?.split(/\r?\n/)
+  const firstLine = before.map(jsonText).join('') + (lineParts?.[0] ?? '')
+  if (numberedChapterKey(firstLine) !== chapterKey) return doc
+
+  const rest = lineEnd === -1 ? [] : inlines.slice(lineEnd + 1)
+  const continuation = lineParts?.slice(1).join('\n')
+  if (ending && continuation) rest.unshift({ ...ending, text: continuation })
+  const remaining = rest.length === 0 ? content.slice(index + 1) : [{ ...first, content: rest }, ...content.slice(index + 1)]
+  return tailOf(remaining)
+}
+
+export function extractLeadingH1(
+  doc: Record<string, unknown>,
+): { title: string; doc: Record<string, unknown> } | null {
+  const content = Array.isArray(doc.content) ? (doc.content as JsonNode[]) : []
+  const index = leadingContentStart(content)
+  const first = content[index]
+  if (first?.type !== 'heading' || Number(first.attrs?.level) !== 1) return null
+  const title = (first.content ?? []).map(node => node.type === 'hardBreak' ? ' ' : jsonText(node)).join('').trim()
+  if (!title) return null
+  // Front matter stays where it is; only the blank paragraphs above the heading
+  // are dropped, so the chapter still opens with its first paragraph.
+  const head = content.slice(0, index).filter(node => node.type === 'rawMarkdown')
+  return { title, doc: { ...doc, content: [...head, ...content.slice(index + 1)] } }
+}
+
+// Exporters place a chapter heading above the body. Once the source H1 has
+// become that heading, normalize its subheadings relative to the body.
+function relativeBodyHeadings(node: JsonNode): JsonNode {
+  if (node.type === 'heading') {
+    const level = Math.max(1, (Number(node.attrs?.level) || 1) - 1)
+    return { ...node, attrs: { ...node.attrs, level } }
+  }
+  if (!node.content?.length) return node
+  return { ...node, content: node.content.map(relativeBodyHeadings) }
 }
 
 export function metadataFromSettings(common: WorkExportCommonSettings, fallbackTitle: string): BookMetadata {
@@ -148,15 +214,32 @@ export function metadataFromSettings(common: WorkExportCommonSettings, fallbackT
   }
 }
 
+function chapterDocument(
+  chapter: WorkExportChapter,
+  fallbackTitle: string,
+  preserveVerseLines = false,
+): { title: string; doc: Record<string, unknown>; empty: boolean } {
+  const source = bookSourceDocument(chapter.content, chapter.id, preserveVerseLines)
+  const leading = extractLeadingH1(source)
+  const doc = leading ? relativeBodyHeadings(leading.doc) : stripDuplicateLeadingHeading(source, fallbackTitle)
+  return {
+    title: leading?.title ?? fallbackTitle,
+    doc: preserveVerseLines ? doc : stripManualFirstLineIndent(doc),
+    empty: !leading && isJsonDocEmpty(doc),
+  }
+}
+
+export function hasChapterContent(chapter: WorkExportChapter): boolean {
+  return !chapterDocument(chapter, chapter.title).empty
+}
+
 function chapterFromSource(
   chapter: WorkExportChapter,
   volumeTitle: string,
-  options: Pick<WorkExportContentSettings, 'includeChapterSynopsis'>,
+  options: BookContentOptions,
 ): BookChapter {
-  const title = chapter.title.trim() || nt('unnamed.chapter')
-  const doc = stripManualFirstLineIndent(
-    stripDuplicateLeadingHeading(storedDocFromRaw(chapter.content), title),
-  )
+  const fallbackTitle = chapter.title.trim() || nt('unnamed.chapter')
+  const { title, doc, empty } = chapterDocument(chapter, fallbackTitle, options.preserveVerseLines)
   return {
     id: chapter.id,
     volumePath: chapter.volume_path || '',
@@ -166,7 +249,7 @@ function chapterFromSource(
     doc,
     wordCount: chapter.word_count,
     updatedAt: chapter.updated_at,
-    empty: isJsonDocEmpty(doc),
+    empty,
   }
 }
 
@@ -180,6 +263,7 @@ export interface BuildWorkBookOptions {
   manuscript: WorkExportManuscript
   common: WorkExportCommonSettings
   content: WorkExportContentSettings
+  options?: BookContentOptions
 }
 
 /**
@@ -201,7 +285,10 @@ export function applyChapterOrder<T extends { id: string }>(chapters: readonly T
   return [...ordered, ...rest]
 }
 
-export function buildWorkBook({ manuscript, common, content }: BuildWorkBookOptions): WorkBookModel {
+export function buildWorkBook({
+  manuscript, common, content,
+  options = { includeVolumeTitles: true, includeChapterSynopsis: false, includeToc: true },
+}: BuildWorkBookOptions): WorkBookModel {
   const volumeTitles = new Map<string, string>()
   const volumeParents = new Map<string, string>()
   for (const volume of manuscript.volumes) {
@@ -212,9 +299,9 @@ export function buildWorkBook({ manuscript, common, content }: BuildWorkBookOpti
   const sourceChapters = applyChapterOrder(
     manuscript.chapters
       .map((chapter) =>
-        chapterFromSource(chapter, volumeTitles.get(chapter.volume_path) || nt('manuscript.rootVolume'), content),
+        chapterFromSource(chapter, volumeTitles.get(chapter.volume_path) || nt('manuscript.rootVolume'), options),
       )
-      .filter((chapter) => !(content.skipEmpty && chapter.empty)),
+      .filter(chapter => !chapter.empty),
     content.chapterOrder,
   )
 
@@ -263,9 +350,9 @@ export function buildWorkBook({ manuscript, common, content }: BuildWorkBookOpti
     standalone: manuscript.workspace_kind === 'standalone',
     meta: metadataFromSettings(common, manuscript.title),
     options: {
-      includeVolumeTitles: content.includeVolumeTitles,
-      includeChapterSynopsis: content.includeChapterSynopsis,
-      includeToc: content.includeToc,
+      includeVolumeTitles: options.includeVolumeTitles,
+      includeChapterSynopsis: options.includeChapterSynopsis,
+      includeToc: options.includeToc && (sourceChapters.length > 1 || (options.includeVolumeTitles && volumes.length > 0)),
     },
     chapters: sourceChapters,
     volumes,

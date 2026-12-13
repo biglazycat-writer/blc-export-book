@@ -6,6 +6,7 @@ import {
   applyChapterOrder,
   buildWorkBook,
   docPreviewText,
+  extractLeadingH1,
   isJsonDocEmpty,
   scopeFromContent,
   stripDuplicateLeadingHeading,
@@ -105,6 +106,64 @@ function common() {
 }
 
 describe('chapter document normalization', () => {
+  it('uses the first H1 as the chapter title and removes it from the body', () => {
+    const doc = {
+      type: 'doc',
+      content: [heading('正文里的文章标题'), paragraph('正文'), heading('小节', 2)],
+    }
+    const extracted = extractLeadingH1(doc)
+    expect(extracted?.title).toBe('正文里的文章标题')
+    expect(extracted?.doc.content).toEqual([paragraph('正文'), heading('小节', 2)])
+  })
+
+  // A workspace markdown file starts with its front matter, which the parser
+  // keeps as a rawMarkdown node. The H1 behind it is still the chapter title,
+  // and it must not print again under the heading the exporters add.
+  const frontMatter = {
+    type: 'rawMarkdown',
+    attrs: { source: '---\nid: m8ex01s1\nrevision: 7\n---' },
+  }
+
+  it('finds the leading H1 behind the markdown front matter', () => {
+    const doc = {
+      type: 'doc',
+      content: [frontMatter, heading('01 为什么是泉州：把七天交给一座还在过日子的城'), paragraph('正文')],
+    }
+    const extracted = extractLeadingH1(doc)
+    expect(extracted?.title).toBe('01 为什么是泉州：把七天交给一座还在过日子的城')
+    // The front matter stays in the document; only the heading goes.
+    expect(extracted?.doc.content).toEqual([frontMatter, paragraph('正文')])
+  })
+
+  it('drops a repeated title line behind the front matter', () => {
+    const body = paragraph('正文第一段。')
+    const doc = { type: 'doc', content: [frontMatter, heading('第一章'), body] }
+    expect(stripDuplicateLeadingHeading(doc, '第一章').content).toEqual([frontMatter, body])
+  })
+
+  it('recognizes the same numbered heading at the start of a plain-text chapter', () => {
+    const body = paragraph('正文第一段。')
+    const doc = { type: 'doc', content: [paragraph('第 １ 章　永夜'), body] }
+    expect(stripDuplicateLeadingHeading(doc, '第001章 永夜').content).toEqual([body])
+    expect(stripDuplicateLeadingHeading(doc, '第002章 永夜')).toBe(doc)
+  })
+
+  it('removes a repeated first line while retaining author credits and subsequent text', () => {
+    const first = {
+      type: 'paragraph',
+      content: [
+        { type: 'text', text: '第 1 章 永夜', marks: [{type: 'bold'}] },
+        { type: 'hardBreak' },
+        { type: 'text', text: '作者：原作者' },
+      ],
+    }
+    const body = paragraph('正文第一段。')
+    const split = { type: 'doc', content: [first, body] }
+    expect(stripDuplicateLeadingHeading(split, '第001章 永夜').content).toEqual([paragraph('作者：原作者'), body])
+    const merged = { type: 'doc', content: [paragraph('第 1 章 永夜\n作者：原作者'), body] }
+    expect(stripDuplicateLeadingHeading(merged, '第001章 永夜').content).toEqual([paragraph('作者：原作者'), body])
+  })
+
   it('strips only a leading heading that repeats the chapter title', () => {
     const doc = {
       type: 'doc',
@@ -146,12 +205,87 @@ describe('chapter document normalization', () => {
 })
 
 describe('buildWorkBook', () => {
+  it('reads a workspace markdown file whose H1 sits behind the front matter', () => {
+    const settings = createDefaultWorkExportSettings({ title: '泉州七日行走笔记' })
+    const source = fixture()
+    const chapter = source.chapters[1]
+    chapter.title = '01 为什么是泉州：把七天交给一座还在过日子的城.md'
+    chapter.content = [
+      '---',
+      'id: m8ex01s1',
+      'revision: 7',
+      '---',
+      '# 01 为什么是泉州：把七天交给一座还在过日子的城',
+      '',
+      '决定去泉州，是在连续第三个月出差之后。',
+      '',
+      '## 三个理由',
+      '',
+      '老城的尺度适合走路。',
+    ].join('\n')
+    const book = buildWorkBook({ manuscript: source, common: settings.common, content: settings.content })
+    const article = book.chapters.find(item => item.id === chapter.id)!
+    expect(article.title).toBe('01 为什么是泉州：把七天交给一座还在过日子的城')
+    const blocks = article.doc.content as Array<Record<string, unknown>>
+    // The chapter opens with its own text: no second copy of the title, and the
+    // subheadings step up to fill the heading the exporter prints above them.
+    expect(blocks.map(block => block.type)).toEqual(['rawMarkdown', 'paragraph', 'heading', 'paragraph'])
+    expect(blocks[2]).toMatchObject({ type: 'heading', attrs: { level: 1 } })
+  })
+
+  it('prefers a leading H1 over the source filename', () => {
+    const settings = createDefaultWorkExportSettings({ title: '合集标题', author: '作者', today: '2026-10-20' })
+    const source = fixture()
+    source.chapters[1].title = 'article-file.md'
+    source.chapters[1].content = wrapper([
+      paragraph('  '),
+      heading('正文里的文章标题'),
+      paragraph('正文第一段。'),
+      heading('小节标题', 2),
+      paragraph('小节正文。'),
+    ])
+    const book = buildWorkBook({
+      manuscript: source,
+      common: common(),
+      content: settings.content,
+      options: { includeVolumeTitles: true, includeChapterSynopsis: true, includeToc: true },
+    })
+    const article = book.chapters.find(chapter => chapter.id === 'ch-1')!
+    expect(article.title).toBe('正文里的文章标题')
+    expect(article.doc.content).toEqual([
+      paragraph('正文第一段。'),
+      heading('小节标题'),
+      paragraph('小节正文。'),
+    ])
+  })
+
+  it('preserves a title-only document and keeps a later H1 in the body', () => {
+    const settings = createDefaultWorkExportSettings({ title: '合集标题' })
+    const source = fixture()
+    const chapter = source.chapters[0]
+    chapter.content = wrapper([heading('只有标题的文稿')])
+    const second = source.chapters[1]
+    const body = [paragraph('开场白'), heading('章内主题')]
+    second.content = wrapper(body)
+    const book = buildWorkBook({ manuscript: source, common: settings.common, content: settings.content })
+    expect(book.chapters.find(item => item.id === chapter.id)).toMatchObject({
+      title: '只有标题的文稿',
+      doc: { content: [] },
+      empty: false,
+    })
+    expect(book.chapters.find(item => item.id === second.id)).toMatchObject({
+      title: second.title,
+      doc: { content: body },
+    })
+  })
+
   it('keeps manuscript order, dedupes titles and assigns volumes to nested paths', () => {
     const settings = createDefaultWorkExportSettings({ title: '合集标题', author: '作者', today: '2026-10-20' })
     const book = buildWorkBook({
       manuscript: fixture(),
       common: common(),
-      content: { ...settings.content, includeChapterSynopsis: true },
+      content: settings.content,
+      options: { includeVolumeTitles: true, includeChapterSynopsis: true, includeToc: true },
     })
 
     expect(book.chapters.map((chapter) => chapter.id)).toEqual([
@@ -159,7 +293,6 @@ describe('buildWorkBook', () => {
       'ch-1',
       'ch-2',
       'ch-3',
-      'empty-1',
     ])
     expect((book.chapters[1].doc as { content: unknown[] }).content).toHaveLength(1)
     expect(book.rootChapters.map((chapter) => chapter.id)).toEqual(['root-1'])
@@ -173,12 +306,12 @@ describe('buildWorkBook', () => {
     expect(book.meta.author).toBe('作者')
   })
 
-  it('skips empty chapters only when asked', () => {
+  it('ignores empty chapters automatically', () => {
     const settings = createDefaultWorkExportSettings({ title: '合集标题' })
     const book = buildWorkBook({
       manuscript: fixture(),
       common: settings.common,
-      content: { ...settings.content, skipEmpty: true },
+      content: settings.content,
     })
     expect(book.chapters.some((chapter) => chapter.id === 'empty-1')).toBe(false)
     expect(book.wordCount).toBe(300)
@@ -200,11 +333,10 @@ describe('buildWorkBook', () => {
       'ch-1',
       'root-1',
       'ch-2',
-      'empty-1',
     ])
     expect(book.rootChapters.map((chapter) => chapter.id)).toEqual(['root-1'])
     expect(book.volumes.map((volume) => volume.path)).toEqual(['vol-1', 'vol-1/sub'])
-    expect(book.volumes[0].chapters.map((chapter) => chapter.id)).toEqual(['ch-1', 'ch-2', 'empty-1'])
+    expect(book.volumes[0].chapters.map((chapter) => chapter.id)).toEqual(['ch-1', 'ch-2'])
     expect(book.volumes[1].chapters.map((chapter) => chapter.id)).toEqual(['ch-3'])
   })
 
@@ -235,7 +367,7 @@ describe('buildWorkBook', () => {
       common: settings.common,
       content: { ...settings.content, chapterOrder: [] },
     })
-    expect(book.chapters.map((chapter) => chapter.id)).toEqual(['root-1', 'ch-1', 'ch-2', 'ch-3', 'empty-1'])
+    expect(book.chapters.map((chapter) => chapter.id)).toEqual(['root-1', 'ch-1', 'ch-2', 'ch-3'])
     expect(book.volumes.map((volume) => volume.path)).toEqual(['vol-1', 'vol-1/sub'])
   })
 
@@ -260,7 +392,7 @@ describe('buildWorkBook', () => {
       buildWorkBook({
         manuscript,
         common: settings.common,
-        content: { ...settings.content, skipEmpty: true },
+        content: settings.content,
       }),
     ).toThrow('没有可导出的正文内容')
   })
