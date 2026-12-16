@@ -1,6 +1,6 @@
 {
   "name": "blc-export-book",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "大懒猫写作书籍制作插件（含分享卡片）",

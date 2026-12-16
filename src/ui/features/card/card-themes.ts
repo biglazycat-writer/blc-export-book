@@ -119,7 +119,7 @@ const SPECS: ThemeSpec[] = [
     id: 'tategaki', name: '朱丝线装',
     signature: 'rules',
     bg: '#F7F3E9', ink: '#1E1B18', soft: '#5A5247', accent: '#A93226', rule: '#DFD6C3',
-    font: 'wenkai', layout: { frame: 'hairline' },
+    font: 'wenkai',
   },
   {
     id: 'notebook', name: '蓝图点阵',
@@ -295,6 +295,14 @@ export interface CardGeometry {
   content: CardRect
   /** Bottom edge of the content box; the footer is drawn below it. */
   footerTop: number
+}
+
+/**
+ * Vertical-ruled themes show the Markdown copy alone. A folio box, author
+ * footer or outer frame would fight the columns instead of framing them.
+ */
+export function isTextOnlyTheme(theme: CardTheme): boolean {
+  return theme.id === 'tategaki'
 }
 
 /**

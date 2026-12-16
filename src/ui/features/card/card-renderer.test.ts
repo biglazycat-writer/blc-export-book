@@ -195,6 +195,11 @@ describe('card theme chrome', () => {
     expect(fills(theme.accent).length).toBeGreaterThan(0)
   })
 
+  it('keeps the frosted top lines on the light glass themes but not on aurora-night', () => {
+    expect(render('aurora-dawn').fills('rgba(255,255,255,0.18)').length).toBeGreaterThan(0)
+    expect(render('aurora-night').fills('rgba(255,255,255,0.18)')).toHaveLength(0)
+  })
+
 
   it('draws a distinctive signature for crosshair themes', () => {
     const { calls } = render('swiss')

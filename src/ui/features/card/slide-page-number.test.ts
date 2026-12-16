@@ -110,7 +110,7 @@ describe('slide page numbers', () => {
 
   it('draws a page indicator for every theme', () => {
     for (const theme of CARD_THEMES) {
-      if (theme.id === 'calendar') continue
+      if (theme.id === 'calendar' || theme.id === 'tategaki') continue
       const single = fakeContext()
       renderSlide(single.ctx, slide(), createCardSettings(theme.id), { index: 0, total: 1 })
       const multi = fakeContext()
@@ -119,9 +119,19 @@ describe('slide page numbers', () => {
     }
   })
 
-  it('uses vertical Chinese numbering for the tategaki theme', () => {
-    const { ctx, texts } = fakeContext()
-    renderSlide(ctx, slide(), createCardSettings('tategaki'), { index: 1, total: 3 })
-    expect(texts()).toContain('二')
+  it('keeps the tategaki theme to Markdown copy only, with no folio or footer', () => {
+    const settings = {
+      ...createCardSettings('tategaki'),
+      author: { name: '甲', handle: '@jia', seal: '印' },
+    }
+    const { ctx, calls, texts } = fakeContext()
+    renderSlide(ctx, slide(), settings, { index: 1, total: 3 })
+    const joined = texts().join('')
+    expect(joined).toContain('正文')
+    expect(joined).not.toContain('甲')
+    expect(joined).not.toContain('印')
+    expect(texts().some(text => /^[一二三四五六七八九十0-9]+$/.test(text))).toBe(false)
+    // No outer frame either: only the text and its column rules are painted.
+    expect(calls.filter(call => call.method === 'strokeRect')).toHaveLength(0)
   })
 })

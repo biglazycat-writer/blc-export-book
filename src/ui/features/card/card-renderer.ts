@@ -1,6 +1,6 @@
 import type { CardSettings, LaidBlock, LaidLine, LaidPage, LaidTable } from './card-types'
 import {
-  CARD_MONO_STACK, baseBodySize, cardGeometry, paintCardBackground, resolveCardBackground,
+  CARD_MONO_STACK, baseBodySize, cardGeometry, isTextOnlyTheme, paintCardBackground, resolveCardBackground,
   resolveCardFont, type CardGeometry, type CardTheme,
 } from './card-themes'
 import { gapBetween } from './card-layout'
@@ -378,7 +378,12 @@ export function drawThemeChrome(
   }
 
   if (preset.frame !== 'none') {
-    const gap = Math.round(bodySize * 0.95)
+    // The old-book frame leaves a deeper bottom band so the centered folio
+    // and footer sit inside the rule instead of touching it. Cap the inset so
+    // the rule never leaves the page on wide, compact cards.
+    const gap = Math.round(theme.id === 'bookpage'
+      ? Math.min(bodySize * 1.25, geometry.pagePadding - 12)
+      : bodySize * 0.95)
     const x = content.x - gap
     const y = content.y - gap
     const width = content.width + gap * 2
@@ -547,6 +552,9 @@ export function drawSignature(
       break
     }
     case 'glass': {
+      // The night aurora is a clean dark pane: the frosted highlight lines read
+      // as stray marks on it, so only the two light glass themes get them.
+      if (theme.id === 'aurora-night') break
       // Frosted panel with a bright top edge.
       ctx.strokeStyle = 'rgba(255,255,255,0.6)'
       ctx.lineWidth = Math.max(1, bodySize * 0.05)
@@ -736,19 +744,6 @@ export function drawSignature(
   ctx.restore()
 }
 
-function chineseNumber(value: number): string {
-  const digits = '零一二三四五六七八九'
-  if (value <= 0) return String(value)
-  if (value < 10) return digits[value]!
-  if (value === 10) return '十'
-  if (value < 20) return `十${digits[value - 10]}`
-  if (value < 100) {
-    const tens = Math.floor(value / 10)
-    const ones = value % 10
-    return `${digits[tens]}十${ones ? digits[ones] : ''}`
-  }
-  return String(value)
-}
 
 /**
  * Prints the page number in a form that belongs to the theme: each theme has
@@ -767,6 +762,7 @@ export function drawThemePageNumber(
   // The calendar's ghost numeral is a watermark behind the copy; it is drawn
   // by drawSignature so text always stays readable on top of it.
   if (theme.id === 'calendar') return
+  if (isTextOnlyTheme(theme)) return
   if (info.total <= 1) return
 
   const { content, panel } = geometry
@@ -869,39 +865,38 @@ export function drawThemePageNumber(
       break
     }
     case 'bookpage': {
-      // Quiet serif folio numeral in the bottom-right corner.
-      const fs = bodySize * 0.7
-      const baseline = geometry.footerTop + bodySize * 0.82
-      ctx.font = fontString(fs, 500, false, serif)
-      ctx.fillStyle = theme.muted
-      ctx.textAlign = 'right'
-      ctx.fillText(String(pageNo), right, baseline)
-      ctx.textAlign = 'left'
-      break
-    }
-    case 'tategaki': {
-      // Vermilion seal column on the right margin with the Chinese numeral.
-      const fs = bodySize * 0.72
-      const glyphs = [...chineseNumber(pageNo)]
-      const boxW = bodySize * 1.15
-      const boxH = fs * 1.2 * glyphs.length + bodySize * 0.55
-      const cx = page.width - geometry.pagePadding * 0.36
-      const top = content.y + bodySize * 0.55
-      ctx.strokeStyle = withAlpha(accent, 0.85)
-      ctx.lineWidth = 1.5
-      ctx.strokeRect(cx - boxW / 2, top, boxW, boxH)
-      ctx.fillStyle = withAlpha(accent, 0.06)
-      ctx.fillRect(cx - boxW / 2, top, boxW, boxH)
-      ctx.fillStyle = accent
-      ctx.font = fontString(fs, 400, false, resolveCardFont('auto', theme, 'body'))
+      // Letterpress-style centered folio with hairline rules on both sides.
+      const fs = bodySize * 0.64
+      const baseline = geometry.footerTop + bodySize * 0.86
+      const label = String(pageNo)
+      ctx.font = fontString(fs, 400, false, display)
+      ctx.fillStyle = withAlpha(theme.ink, 0.72)
       ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      let y = top + bodySize * 0.45
-      for (const glyph of glyphs) {
-        ctx.fillText(glyph, cx, y)
-        y += fs * 1.2
+      ctx.fillText(label, centerX, baseline)
+      const textWidth = ctx.measureText(label).width
+      const ruleY = baseline - fs * 0.32
+      const innerGap = textWidth / 2 + bodySize * 0.72
+      const ruleLength = bodySize * 1.15
+      ctx.strokeStyle = withAlpha(accent, 0.55)
+      ctx.lineWidth = Math.max(1, bodySize * 0.028)
+      ctx.beginPath()
+      ctx.moveTo(centerX - innerGap - ruleLength, ruleY)
+      ctx.lineTo(centerX - innerGap, ruleY)
+      ctx.moveTo(centerX + innerGap, ruleY)
+      ctx.lineTo(centerX + innerGap + ruleLength, ruleY)
+      ctx.stroke()
+      // A tiny diamond closes each rule, echoing the spine's foil bands.
+      const d = Math.max(2, bodySize * 0.085)
+      ctx.fillStyle = withAlpha(accent, 0.72)
+      for (const x of [centerX - innerGap, centerX + innerGap]) {
+        ctx.beginPath()
+        ctx.moveTo(x, ruleY - d)
+        ctx.lineTo(x + d, ruleY)
+        ctx.lineTo(x, ruleY + d)
+        ctx.lineTo(x - d, ruleY)
+        ctx.closePath()
+        ctx.fill()
       }
-      ctx.textBaseline = 'alphabetic'
       ctx.textAlign = 'left'
       break
     }
@@ -1096,6 +1091,7 @@ export function drawFooter(
   bodySize: number,
   _options: RenderOptions,
 ): void {
+  if (isTextOnlyTheme(theme)) return
   const size = bodySize * 0.58
   const baseline = geometry.footerTop + size * 1.5
   const name = settings.author.name.trim()
@@ -1136,7 +1132,7 @@ export function renderCardPage(
   options: RenderOptions,
 ): void {
   const bodySize = baseBodySize(page.width) * settings.fontScale
-  const footerHeight = settings.showFooter ? bodySize * 2.1 : 0
+  const footerHeight = settings.showFooter && !isTextOnlyTheme(theme) ? bodySize * 2.1 : 0
   const geometry = cardGeometry(theme, settings, page.width, page.height, footerHeight)
 
   ctx.save()

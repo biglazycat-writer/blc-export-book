@@ -10,7 +10,7 @@ import {
   createTableElement, createListElement, orientSlide,
 } from './slide-types'
 import {
-  CARD_MONO_STACK, baseBodySize, cardGeometry, cardRatio, cardTheme, paintCardBackground, resolveCardBackground,
+  CARD_MONO_STACK, baseBodySize, cardGeometry, cardRatio, cardTheme, isTextOnlyTheme, paintCardBackground, resolveCardBackground,
   resolveCardFont, type CardTheme, type CardGeometry,
 } from './card-themes'
 import { drawFooter, drawThemeChrome, drawThemePageNumber, roundRect, withAlpha } from './card-renderer'
@@ -1324,7 +1324,7 @@ export function renderSlide(
   const page: Size = { width: ratio.width, height: ratio.height ?? 1440 }
   const theme = cardTheme(settings.themeId)
   const bodySize = baseBodySize(page.width) * settings.fontScale
-  const footerHeight = settings.showFooter ? bodySize * 2.1 : 0
+  const footerHeight = settings.showFooter && !isTextOnlyTheme(theme) ? bodySize * 2.1 : 0
   const geometry = cardGeometry(theme, settings, page.width, page.height, footerHeight)
 
   ctx.save()
@@ -1467,7 +1467,7 @@ export function slidesFromMarkdown(
   // Store sizes in 1080-normalised units; the renderer scales to the canvas.
   const bodySize = baseBodySize(1080) * settings.fontScale
   const theme = cardTheme(settings.themeId)
-  const footerHeight = settings.showFooter ? bodySize * 2.1 : 0
+  const footerHeight = settings.showFooter && !isTextOnlyTheme(theme) ? bodySize * 2.1 : 0
   const geometry = cardGeometry(theme, settings, pageWidth, pageHeight, footerHeight)
   const xPercent = (geometry.content.x / pageWidth) * 100
   const widthPercent = (geometry.content.width / pageWidth) * 100

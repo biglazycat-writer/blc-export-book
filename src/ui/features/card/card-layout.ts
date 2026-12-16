@@ -3,7 +3,7 @@ import type {
   LaidBlock, LaidCell, LaidLine, LaidPage, LaidTable,
 } from './card-types'
 import {
-  CARD_MONO_STACK, baseBodySize, cardGeometry, cardRatio, resolveCardFont, type CardTheme,
+  CARD_MONO_STACK, baseBodySize, cardGeometry, cardRatio, isTextOnlyTheme, resolveCardFont, type CardTheme,
 } from './card-themes'
 import { fontString, tokenize, wrapTokens, type Measure } from './card-typography'
 
@@ -633,7 +633,7 @@ export function layoutCard(input: LayoutInput): CardLayoutResult {
   const bodySize = baseBodySize(pageWidth) * settings.fontScale
   const lineHeight = bodySize * settings.lineHeight
   const letterSpacing = bodySize * settings.letterSpacing
-  const footerHeight = settings.showFooter ? bodySize * 2.1 : 0
+  const footerHeight = settings.showFooter && !isTextOnlyTheme(theme) ? bodySize * 2.1 : 0
 
   // The theme decides how much of the page the body may use, so measurement
   // runs against the same geometry the renderer paints.

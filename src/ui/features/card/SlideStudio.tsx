@@ -12,7 +12,7 @@ import { parseCardMarkdown } from './card-markdown'
 import { docToMarkdown } from '../../lib/content-model'
 import { saveExportFile } from '../../lib/save-export'
 import {
-  CARD_FONT_OPTIONS, CARD_RATIOS, CARD_THEMES, baseBodySize, cardGeometry, cardRatio, cardTheme,
+  CARD_FONT_OPTIONS, CARD_RATIOS, CARD_THEMES, baseBodySize, cardGeometry, cardRatio, cardTheme, isTextOnlyTheme,
 } from './card-themes'
 import { ensureCardFonts } from './card-fonts'
 import { createCardSettings, loadCardSettings, saveCardSettings } from './card-settings'
@@ -247,7 +247,7 @@ export function SlideStudio() {
   const contentBounds = useMemo<FlowBounds>(() => {
     const theme = cardTheme(look.themeId)
     const bodySize = baseBodySize(pageWidth) * look.fontScale
-    const footerHeight = look.showFooter ? bodySize * 2.1 : 0
+    const footerHeight = look.showFooter && !isTextOnlyTheme(theme) ? bodySize * 2.1 : 0
     const geometry = cardGeometry(theme, look, pageWidth, pageHeight, footerHeight)
     return {
       top: (geometry.content.y / pageHeight) * 100,
