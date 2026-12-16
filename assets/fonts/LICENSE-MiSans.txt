@@ -1,0 +1,19 @@
+MiSans
+Copyright (c) Xiaomi Technology Co., Ltd.
+
+License / 授权说明
+MiSans fonts are free for personal and commercial use worldwide. They may be
+used on websites, embedded in apps or software installers, and used in print,
+advertising, video subtitles and UI design. Software that embeds MiSans must
+clearly credit the use of the MiSans typeface. The font files or their
+components may not be sold or redistributed as standalone products, and their
+appearance may not be modified as standalone derivative fonts.
+
+MiSans 系列字体供全球个人及企业免费商用，可嵌入网站、APP 或软件安装包，也可用于
+印刷品、广告、视频字幕与 UI 设计。嵌入 MiSans 的软件应特别注明使用了 MiSans 字体。
+不得单独出售、二次分发字体文件，或单独修改字形外观后发布衍生字体。
+
+Official page / 官方页面
+https://hyperos.mi.com/font/zh/
+License FAQ / 授权 FAQ
+https://hyperos.mi.com/font/zh/faq/

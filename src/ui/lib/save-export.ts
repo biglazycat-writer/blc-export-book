@@ -5,12 +5,15 @@ async function invoke<T>(command: string, args: Json, pollIntervalMs?: number): 
   const task = await sdk.commands.invoke(command, args);
   return (await waitForTask(sdk.tasks, task.id, { timeoutMs: 600_000, pollIntervalMs })).result as T;
 }
+export type SaveKind = 'book' | 'card'
+
 export async function saveExportFile(
   filename: string,
   render: () => Promise<Blob>,
   onWrite: (written: number, total: number) => void,
+  kind: SaveKind = 'book',
 ): Promise<{ path?: string; cancelled: boolean }> {
-  const started = await invoke<{ id?: string; cancelled: boolean }>('save.begin', { filename });
+  const started = await invoke<{ id?: string; cancelled: boolean }>('save.begin', { filename, kind });
   if (started.cancelled) return { cancelled: true };
   if (!started.id) throw new Error('没有收到有效的保存位置');
   const { id } = started;

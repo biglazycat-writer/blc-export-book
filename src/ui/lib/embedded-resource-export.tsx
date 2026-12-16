@@ -89,17 +89,29 @@ export const renderResourceImage: ResourceImageRenderer = async (kind, id) => {
 /** Convert only an export copy. Stored documents continue to reference editable resources. */
 export async function resolveEmbeddedResources<T extends JsonNode>(doc: T, render: ResourceImageRenderer = renderResourceImage): Promise<T> {
   const images = new Map<string, Promise<ResourceImage>>()
-  const walk = async (node: JsonNode): Promise<JsonNode> => {
+  const walk = async (node: JsonNode): Promise<JsonNode | null> => {
     if (node.type === 'flowCanvas' || node.type === 'mindMapEmbed') {
       const id = String(node.attrs?.[node.type === 'flowCanvas' ? 'flowCanvasId' : 'artifactId'] || '')
       const key = `${node.type}:${id}`
       if (!images.has(key)) images.set(key, render(node.type, id))
-      const image = await images.get(key)!
-      return { type: 'image', attrs: { src: image.src, alt: node.attrs?.title || '', width: image.width, height: image.height } }
+      try {
+        const image = await images.get(key)!
+        return { type: 'image', attrs: { src: image.src, alt: node.attrs?.title || '', width: image.width, height: image.height } }
+      } catch (error) {
+        // A document can outlive a canvas resource (for example after a canvas
+        // was deleted or moved between workspaces). Do not make the whole book
+        // impossible to export: omit only the stale embed. Other render errors
+        // remain fatal because they indicate a real corruption/renderer issue.
+        if (error instanceof Error && /找不到嵌入/.test(error.message)) return null
+        throw error
+      }
     }
     if (!node.content) return { ...node }
     const content: JsonNode[] = []
-    for (const child of node.content) content.push(await walk(child))
+    for (const child of node.content) {
+      const resolved = await walk(child)
+      if (resolved) content.push(resolved)
+    }
     return { ...node, content }
   }
   return await walk(doc) as T

@@ -16,8 +16,23 @@ describe('embedded diagrams in document exports', () => {
     expect((result.content[0] as { content: unknown[] }).content[0]).toEqual({ type: 'image', attrs: { ...image, alt: 'Mind map' } })
     expect(JSON.stringify(doc)).toBe(original)
   })
-  it('fails explicitly if the linked resource cannot be read', async () => {
-    await expect(resolveEmbeddedResources({ type: 'flowCanvas', attrs: { flowCanvasId: 'missing' } }, async () => { throw new Error('missing resource') })).rejects.toThrow('missing resource')
+  it('omits a stale canvas reference when its resource no longer exists', async () => {
+    const result = await resolveEmbeddedResources({
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: '正文' }] },
+        { type: 'flowCanvas', attrs: { flowCanvasId: 'missing' } },
+      ],
+    }, async () => { throw new Error('找不到嵌入画布 missing') })
+    expect(result.content).toHaveLength(1)
+    expect(result.content?.[0]?.type).toBe('paragraph')
+  })
+
+  it('keeps non-missing embed render failures fatal', async () => {
+    await expect(resolveEmbeddedResources(
+      { type: 'flowCanvas', attrs: { flowCanvasId: 'broken' } },
+      async () => { throw new Error('画布组件渲染失败') },
+    )).rejects.toThrow('画布组件渲染失败')
   })
   it('replaces both serialized and live-view diagrams in PNG export clones', async () => {
     const root = document.createElement('div')

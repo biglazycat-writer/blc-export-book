@@ -86,7 +86,7 @@ export async function loadEmbeddedResource(kind:'flowCanvas'|'mindMapEmbed',id:s
     for(const entry of await listResources(path)) {
       if(entry.Name.startsWith('.'))continue;
       if(entry.IsDir)await walk(entry.Rel);
-      else if((kind==='flowCanvas'?/\.canvas$/i:/\.xmind$/i).test(entry.Rel))paths.push(entry.Rel);
+      else if((kind==='flowCanvas'?/\.(canvas|json)$/i:/\.xmind$/i).test(entry.Rel)) paths.push(entry.Rel);
     }
   };
   await walk('');
@@ -96,8 +96,14 @@ export async function loadEmbeddedResource(kind:'flowCanvas'|'mindMapEmbed',id:s
       const bytes=await readEmbeddedBytes(path);
       if(kind==='flowCanvas') {
         const file=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
-        if(file.id===id)return canvasFromFile(file);
-      } else {
+        const fileId = typeof file.id === 'string' ? file.id : ''
+      const sceneId = file.scene && typeof file.scene.id === 'string' ? file.scene.id : ''
+      const resourceId = file.resource?.id && typeof file.resource.id === 'string' ? file.resource.id : ''
+      // Older canvas exports sometimes stored the resource identity under the
+      // scene/resource envelope rather than at the file root. Accept all of
+      // the known identities, but still validate the actual canvas payload.
+      if(fileId===id || sceneId===id || resourceId===id)return canvasFromFile(file);
+      } else if(/\.xmind$/i.test(path)) {
         const archive=await openMindMapArchive(bytes);
         if((await mindMapIdentity(archive,path)).id===id)return mindMapFromBytes(bytes,path,archive);
       }

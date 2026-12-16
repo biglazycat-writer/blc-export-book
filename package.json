@@ -1,9 +1,9 @@
 {
   "name": "blc-export-book",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "大懒猫写作书籍制作插件",
+  "description": "大懒猫写作书籍制作插件（含分享卡片）",
   "engines": {
     "node": ">=22.23.3 <23.0.0",
     "biglazycat": ">=0.4.10"
@@ -68,7 +68,7 @@
     "apiVersion": 1,
     "minimumApiRevision": 7,
     "displayName": "大懒猫写作书籍制作",
-    "description": "大懒猫写作书籍制作插件，选择文件夹或单篇文章导出 EPUB、PDF、Word、HTML 书籍，支持章节排序、封面与目录。内置离线排版引擎与字体。",
+    "description": "大懒猫写作书籍制作插件，选择文件夹或单篇文章导出 EPUB、PDF、Word、HTML 书籍，也可把单篇文章排成分享卡片（PNG/WebP/JPEG/ZIP），支持章节排序、封面与目录。内置离线排版引擎与字体。",
     "main": "dist/main.js",
     "mainView": "main",
     "platforms": [
@@ -91,6 +91,15 @@
         {
           "id": "export.book",
           "title": "大懒猫写作制作书籍",
+          "contexts": [
+            "workspace"
+          ],
+          "aiCallable": true,
+          "externalEffect": false
+        },
+        {
+          "id": "export.card",
+          "title": "大懒猫写作制作分享卡片",
           "contexts": [
             "workspace"
           ],
@@ -156,6 +165,15 @@
           "route": "/main",
           "multiple": true,
           "commandPalette": false
+        },
+        {
+          "id": "card",
+          "title": "制作分享卡片",
+          "entry": "dist/ui/index.html",
+          "defaultLocation": "tab",
+          "route": "/card",
+          "multiple": true,
+          "commandPalette": false
         }
       ],
       "features": [
@@ -168,6 +186,24 @@
             },
             "sidebar": {
               "command": "export.book"
+            }
+          },
+          "defaults": [
+            "resource"
+          ]
+        },
+        {
+          "id": "card",
+          "title": "大懒猫写作制作分享卡片",
+          "actions": {
+            "resource": {
+              "command": "export.card"
+            },
+            "editor": {
+              "command": "export.card"
+            },
+            "sidebar": {
+              "command": "export.card"
             }
           },
           "defaults": [

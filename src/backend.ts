@@ -38,6 +38,50 @@ export default definePlugin(async ctx=>{
     entry.expires = Date.now() + SAVE_IDLE_MS;
     return entry;
   }
+  /**
+   * Resolves the workspace resource an invocation points at.
+   * The host omits an empty resource string on the wire for the root menu, so a
+   * missing value means "the workspace root".
+   */
+  async function resolveResource(inv: Invocation): Promise<{ path: string; isDir: boolean }> {
+    const path = (inv.resource || '').replaceAll('\\', '/');
+    if (!path) return { path: '', isDir: true };
+    const parent = path.split('/').slice(0, -1).join('/');
+    let offset = 0;
+    for (;;) {
+      inv.signal.throwIfAborted();
+      const page = await ctx.workspace.resources({
+        workspaceId: inv.workspaceId!, workspaceSession: inv.workspaceSession!, path: parent, offset, limit: 100,
+      });
+      const entry = page.items.find(item => item.Rel === path);
+      if (entry) return { path, isDir: entry.IsDir };
+      if (page.nextOffset >= page.total) throw new Error('所选资源已不存在，请重新打开创作区菜单');
+      if (page.nextOffset <= offset) throw new Error('资源列表没有返回下一页');
+      offset = page.nextOffset;
+    }
+  }
+
+  // Card export is a separate pipeline from book export: it never reuses the
+  // book settings, page model or renderer, and only ever consumes one article.
+  ctx.commands.register('export.card', async (_args: unknown, inv: Invocation) => {
+    inv.signal.throwIfAborted();
+    if (!inv.workspaceId || !inv.workspaceSession) throw new Error('请先打开工作区');
+    const { documentId, editorId, revision, selection, ...context } = inv;
+    const state: { mode: string; browsePath?: string; filePath?: string; documentId?: string; editorId?: string; revision?: string } = { mode: 'card' };
+    if (inv.source === 'resource') {
+      const resource = await resolveResource(inv);
+      if (resource.isDir) state.browsePath = resource.path;
+      else state.filePath = resource.path;
+    } else if (inv.source === 'editor' && documentId) {
+      // Read straight from the live editor so unsaved edits still land on the card.
+      state.documentId = documentId;
+      if (editorId) state.editorId = editorId;
+      if (revision) state.revision = revision;
+    }
+    inv.signal.throwIfAborted();
+    return ctx.views.open('card', { context, state });
+  });
+
   ctx.commands.register('export.book',async (_args:unknown,inv:Invocation)=>{
     inv.signal.throwIfAborted();
     if(!inv.workspaceId||!inv.workspaceSession)throw new Error('请先打开工作区');
@@ -45,30 +89,22 @@ export default definePlugin(async ctx=>{
     let folderPath:string|undefined;
     let filePath:string|undefined;
     if(inv.source==='resource') {
-      // The host omits an empty resource string on the wire for the root menu.
-      const path=(inv.resource||'').replaceAll('\\','/');
-      folderPath='';
-      if(path) {
-        const parent=path.split('/').slice(0,-1).join('/');
-        let offset=0;
-        for (;;) {
-          inv.signal.throwIfAborted();
-          const page=await ctx.workspace.resources({workspaceId:inv.workspaceId!,workspaceSession:inv.workspaceSession!,path:parent,offset,limit:100});
-          const entry=page.items.find(item=>item.Rel===path);
-          if(entry){if(entry.IsDir){folderPath=path}else{folderPath=undefined;filePath=path}break;}
-          if(page.nextOffset>=page.total)throw new Error('所选资源已不存在，请重新打开创作区菜单');
-          if(page.nextOffset<=offset)throw new Error('资源列表没有返回下一页');
-          offset=page.nextOffset;
-        }
-      }
+      const resource = await resolveResource(inv);
+      if (resource.isDir) folderPath = resource.path;
+      else filePath = resource.path;
     }
     inv.signal.throwIfAborted();
     return ctx.views.open('main',{context,state:{mode:'book',...(folderPath===undefined?{}:{folderPath}),...(filePath===undefined?{}:{filePath})}});
   });
-  ctx.commands.register('save.begin', async (args: { filename: string }, inv: Invocation) => {
+  ctx.commands.register('save.begin', async (args: { filename: string; kind?: 'book' | 'card' }, inv: Invocation) => {
     inv.signal.throwIfAborted();
     const extension=extname(String(args.filename)).toLowerCase();
-    if(!['.pdf','.docx','.epub','.html'].includes(extension))throw new Error('不支持的书籍导出格式');
+    // Card images and archives get their own whitelist so the book pipeline never
+    // starts writing PNG/ZIP files.
+    const allowed = args.kind === 'card'
+      ? ['.png', '.webp', '.jpg', '.jpeg', '.zip']
+      : ['.pdf', '.docx', '.epub', '.html'];
+    if(!allowed.includes(extension))throw new Error(args.kind === 'card' ? '不支持的卡片导出格式' : '不支持的书籍导出格式');
     if (destinations.size + choosing >= 4) throw new Error('请等待其他导出完成');
     choosing++;
     try {

@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { TypesetPage } from './features/typeset/TypesetPage';
+import { SlideStudio } from './features/card/SlideStudio';
 import { getSession, workspaceTarget } from './bridge/sdk';
 import { listResources } from './bridge/export-api';
 import type { ResourceEntry } from 'blc-plugin-sdk';
 
 type Selection = { folderPath: string } | { filePath: string };
 
-export function App() {
+/** Book entry: pick a folder or a single article, then typeset it. */
+function BookApp() {
   const session=getSession();
   const state=session.state as {mode?:string;folderPath?:string;filePath?:string}|null;
   const [selection,setSelection]=useState<Selection|null>(state?.mode==='book'
@@ -32,4 +34,14 @@ export function App() {
       </div>)}
     </div>}
   </div>;
+}
+
+/**
+ * A single HTML entry serves every view, so the view id decides which feature
+ * mounts. Book and card pipelines never share state.
+ */
+export function App() {
+  const viewId = getSession().viewId;
+  if (viewId === 'card') return <SlideStudio />;
+  return <BookApp />;
 }

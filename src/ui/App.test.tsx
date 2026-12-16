@@ -6,6 +6,7 @@ import { App } from './App';
 import { listResources } from './bridge/export-api';
 import type { ResourceEntry } from 'blc-plugin-sdk';
 vi.mock('./features/typeset/TypesetPage',()=>({TypesetPage:({folderPath,filePath}:{folderPath?:string;filePath?:string})=><div data-testid="target">{JSON.stringify({folderPath,filePath})}</div>}));
+vi.mock('./features/card/SlideStudio',()=>({SlideStudio:()=><div data-testid="card-studio"/>}));
 vi.mock('./bridge/export-api',()=>({listResources:vi.fn(async()=>[])}));
 beforeEach(()=>{
   configureSDK({} as never,{context:{workspaceId:'w',workspaceSession:'s'},state:{mode:'book'}} as never);
@@ -50,4 +51,16 @@ it('shows folders and articles without inheriting an old article view state',asy
   expect(screen.getByRole('button',{name:'选择此文章制作书籍：一章'})).toBeTruthy();
   expect(screen.queryByText('.cache')).toBeNull();
   expect(screen.queryByTestId('target')).toBeNull();
+});
+
+it('mounts the card studio for the card view and the book home for main',async()=>{
+  configureSDK({} as never,{viewId:'card',context:{workspaceId:'w',workspaceSession:'s'},state:{mode:'card'}} as never);
+  const view=render(<App/>);
+  expect(screen.getByTestId('card-studio')).toBeTruthy();
+  expect(screen.queryByTestId('target')).toBeNull();
+  view.unmount();
+  configureSDK({} as never,{viewId:'main',context:{workspaceId:'w',workspaceSession:'s'},state:{mode:'book'}} as never);
+  render(<App/>);
+  expect(await screen.findByText('大懒猫写作书籍制作')).toBeTruthy();
+  expect(screen.queryByTestId('card-studio')).toBeNull();
 });

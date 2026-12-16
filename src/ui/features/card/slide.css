@@ -1,0 +1,259 @@
+.sdStudio {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-soft);
+  color: var(--text-primary);
+  outline: none;
+}
+
+.sdHeader {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  flex-wrap: wrap;
+}
+
+.sdTitle { display: flex; flex-direction: column; gap: 2px; flex: 1 1 200px; min-width: 0; }
+.sdTitle strong { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sdTitle span { font-size: 11px; color: var(--text-tertiary); }
+
+.sdTools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.sdTools button {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 6px 10px; border: 1px solid var(--border-default);
+  border-radius: 6px; background: var(--bg-surface); font-size: 12px;
+}
+.sdTools button:hover:not(:disabled) { background: var(--fill-light); }
+.sdTools button:disabled { opacity: 0.5; }
+.sdTools button.isOn { border-color: var(--color-primary); background: var(--color-primary-bg); color: var(--color-primary); }
+.sdTools .sdExport { background: var(--color-primary); border-color: var(--color-primary); color: #fff; }
+
+.sdZoom { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 6px; background: var(--fill-subtle); }
+.sdZoom button { padding: 3px 8px; border: 0; background: transparent; }
+.sdZoom span { min-width: 42px; text-align: center; font-size: 11px; color: var(--text-tertiary); }
+
+.sdSpin { animation: sd-spin 900ms linear infinite; }
+@keyframes sd-spin { to { transform: rotate(360deg); } }
+
+.sdBanner { padding: 7px 16px; font-size: 12px; border-bottom: 1px solid var(--border-subtle); }
+.sdBanner-ok { background: var(--color-primary-bg); color: var(--color-primary); }
+.sdBanner-error { background: rgba(182,55,55,0.1); color: var(--color-danger); }
+
+.sdBody {
+  flex: 1; display: grid;
+  grid-template-columns: 132px minmax(0, 1fr) 336px;
+  min-height: 0;
+}
+
+.sdPages, .sdPanel {
+  display: flex; flex-direction: column; gap: 9px;
+  min-height: 0; overflow-y: auto; padding: 12px;
+  background: var(--bg-surface);
+}
+.sdPages { border-right: 1px solid var(--border-subtle); }
+.sdPanel { border-left: 1px solid var(--border-subtle); }
+
+.sdPaneHead {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 11px; font-weight: 600; letter-spacing: 0.06em;
+  color: var(--text-tertiary); text-transform: uppercase;
+}
+.sdPaneHead button { display: inline-flex; padding: 3px; border: 0; border-radius: 4px; background: transparent; color: var(--text-secondary); }
+.sdPaneHead button:hover:not(:disabled) { background: var(--fill-light); }
+
+.sdPageItem { border: 1px solid var(--border-subtle); border-radius: 8px; padding: 5px; background: var(--fill-light); }
+.sdPageItem.isActive { border-color: var(--color-primary); box-shadow: 0 0 0 1px var(--color-primary); }
+.sdPageThumb { position: relative; display: block; width: 100%; padding: 0; border: 0; background: transparent; }
+.sdThumbCanvas { display: block; width: 100%; height: auto; border-radius: 3px; box-shadow: 0 1px 4px rgba(0,0,0,0.12); }
+.sdPageThumb span {
+  position: absolute; left: 4px; bottom: 4px;
+  min-width: 16px; padding: 1px 4px; border-radius: 8px;
+  background: rgba(0,0,0,0.55); color: #fff; font-size: 10px; text-align: center;
+}
+.sdPageActions { display: flex; gap: 2px; margin-top: 4px; }
+.sdPageActions button {
+  flex: 1; display: inline-flex; align-items: center; justify-content: center;
+  padding: 3px; border: 0; border-radius: 4px; background: transparent; color: var(--text-tertiary);
+}
+.sdPageActions button:hover:not(:disabled) { background: var(--bg-surface-hover); color: var(--text-primary); }
+
+.sdStage {
+  display: flex; flex-direction: column;
+  min-width: 0; min-height: 0; overflow: auto;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 24% 0%, rgba(73,107,166,0.08), transparent 55%),
+    var(--bg-soft);
+}
+.sdStageInner {
+  margin: auto; display: flex; flex-direction: column; align-items: center;
+  gap: 14px; flex: 0 0 auto;
+}
+.sdCanvasFrame { position: relative; flex: 0 0 auto; }
+.sdCanvasWrap { position: absolute; flex: none; }
+.sdCanvas {
+  display: block; cursor: crosshair;
+  border-radius: 4px;
+  box-shadow: 0 18px 40px rgba(20,26,38,0.22), 0 2px 6px rgba(20,26,38,0.14);
+  touch-action: none;
+}
+
+/* Rulers float above/left of the card with an air gap; percentages match the
+   element X/Y/W/H fields. */
+.sdRuler {
+  position: absolute; overflow: hidden;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  color: var(--text-tertiary);
+  user-select: none; pointer-events: none;
+  box-shadow: 0 1px 4px rgba(20,26,38,0.08);
+}
+.sdRulerTop { border-radius: 7px; }
+.sdRulerLeft { border-radius: 7px; }
+.sdTick { position: absolute; pointer-events: none; }
+.sdTick::after { content: ''; position: absolute; background: var(--border-default); }
+.sdTickTop { top: 0; bottom: 0; width: 0; }
+.sdTickTop::after { left: 0; bottom: 3px; width: 1px; height: 4px; transform: translateX(-0.5px); opacity: 0.75; }
+.sdTickTop.isMajor::after { height: 7px; background: var(--text-tertiary); opacity: 0.8; }
+.sdTickTop em {
+  position: absolute; top: 2px; left: 0; transform: translateX(-50%);
+  font-style: normal; font-size: 8px; line-height: 1; letter-spacing: 0;
+  font-variant-numeric: tabular-nums; color: var(--text-tertiary);
+}
+.sdTickTop.isStart em { transform: none; left: 3px; }
+.sdTickTop.isEnd em { transform: translateX(-100%); left: -3px; }
+.sdTickLeft { left: 0; right: 0; height: 0; }
+.sdTickLeft::after { right: 2px; top: 0; height: 1px; width: 4px; transform: translateY(-0.5px); opacity: 0.75; }
+.sdTickLeft.isMajor::after { width: 6px; background: var(--text-tertiary); opacity: 0.8; }
+.sdTickLeft em {
+  position: absolute; left: 2px; top: 0; transform: translateY(-50%);
+  font-style: normal; font-size: 8px; line-height: 1; letter-spacing: 0;
+  font-variant-numeric: tabular-nums; color: var(--text-tertiary);
+}
+.sdTickLeft.isStart em { transform: none; top: 3px; }
+.sdTickLeft.isEnd em { transform: translateY(-100%); top: -3px; }
+
+/* 2% guide grid: soft lines every step, slightly stronger every 10%. */
+.sdGuides {
+  --sd-grid-minor: rgba(96, 140, 214, 0.075);
+  --sd-grid-major: rgba(96, 140, 214, 0.17);
+  position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none;
+  background-repeat: repeat;
+}
+
+/* Snap indicator shown only while dragging an element. */
+.sdSnapLine {
+  position: absolute; z-index: 2; pointer-events: none;
+  background: rgba(61, 120, 240, 0.88);
+  box-shadow: 0 0 6px rgba(61, 120, 240, 0.42);
+}
+.sdSnapV { top: 0; bottom: 0; width: 1px; transform: translateX(-0.5px); }
+.sdSnapH { left: 0; right: 0; height: 1px; transform: translateY(-0.5px); }
+
+/* Canvas context menu. */
+.sdMenu {
+  position: fixed; z-index: 60; min-width: 188px; padding: 5px;
+  display: flex; flex-direction: column; gap: 1px;
+  border: 1px solid var(--border-default); border-radius: 9px;
+  background: var(--bg-surface);
+  box-shadow: 0 12px 32px rgba(15,23,42,0.18), 0 2px 6px rgba(15,23,42,0.08);
+}
+.sdMenu button {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; padding: 6px 8px; border: 0; border-radius: 6px;
+  background: transparent; font-size: 12px; color: var(--text-primary); text-align: left;
+}
+.sdMenu button:hover:not(:disabled) { background: var(--fill-light); }
+.sdMenu button:disabled { opacity: 0.42; }
+.sdMenu button kbd {
+  margin-left: auto; padding-left: 12px;
+  font-family: inherit; font-size: 10px; color: var(--text-quaternary);
+}
+.sdMenu button.isDanger { color: var(--color-danger); }
+.sdMenuSep { height: 1px; margin: 4px 2px; background: var(--border-subtle); }
+
+.sdInlineEditor {
+  position: absolute; z-index: 3; margin: 0; padding: 0;
+  border: 1px solid var(--color-primary); outline: 2px solid rgba(73,107,166,0.3);
+  background: rgba(255,255,255,0.96); resize: none; overflow: hidden;
+  font-family: inherit;
+}
+
+.sdField { display: flex; flex-direction: column; gap: 5px; }
+.sdFieldLabel { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; color: var(--text-tertiary); }
+.sdHint { margin: 0; font-size: 10.5px; line-height: 1.55; color: var(--text-quaternary); font-style: normal; }
+
+.sdField input[type='number'], .sdField input[type='text'], .sdField select, .sdTextarea {
+  width: 100%; border: 1px solid var(--border-default); border-radius: 6px;
+  background: var(--bg-surface); padding: 6px 8px; font-size: 12px; color: var(--text-primary);
+}
+.sdTextarea { resize: vertical; min-height: 72px; line-height: 1.55; }
+.sdColor { width: 100%; height: 30px; padding: 2px; border: 1px solid var(--border-default); border-radius: 6px; background: transparent; cursor: pointer; }
+.sdDuplicate, .sdUpload {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  width: 100%; padding: 6px; border: 1px solid var(--border-default);
+  border-radius: 6px; background: var(--bg-surface); font-size: 12px;
+}
+.sdDuplicate:hover, .sdUpload:hover { background: var(--fill-light); }
+
+.sdSlider { display: flex; align-items: center; gap: 9px; }
+.sdSlider input[type='range'] { flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; accent-color: var(--color-primary); }
+.sdSlider > span { flex: 0 0 42px; text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+
+.sdSegmented { display: flex; gap: 3px; padding: 3px; border-radius: 6px; background: var(--fill-subtle); }
+.sdSegmented button {
+  flex: 1; display: inline-flex; align-items: center; justify-content: center;
+  padding: 5px 6px; border: 0; border-radius: 4px; background: transparent;
+  font-size: 11.5px; color: var(--text-secondary);
+}
+.sdSegmented button.isActive { background: var(--bg-surface); color: var(--color-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.1); }
+
+.sdRatioList { display: flex; flex-direction: column; gap: 2px; max-height: 190px; overflow-y: auto; }
+.sdRatioItem {
+  display: flex; align-items: center; gap: 8px; padding: 5px 8px;
+  border: 1px solid transparent; border-radius: 5px; background: transparent; text-align: left;
+}
+.sdRatioItem:hover { background: var(--fill-light); }
+.sdRatioItem.isActive { border-color: var(--color-primary); background: var(--color-primary-bg); }
+.sdRatioItem span { flex: 0 0 44px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sdRatioItem em { font-size: 10.5px; font-style: normal; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.sdThemeCats { display: flex; flex-wrap: wrap; gap: 4px; }
+.sdThemeCats button {
+  padding: 3px 8px; border: 1px solid var(--border-subtle); border-radius: 999px;
+  background: var(--bg-surface); font-size: 10.5px; color: var(--text-tertiary);
+}
+.sdThemeCats button.isActive { border-color: var(--color-primary); background: var(--color-primary-bg); color: var(--color-primary); font-weight: 600; }
+
+.sdThemeGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.sdThemeChip {
+  position: relative; display: flex; align-items: center; gap: 8px;
+  padding: 6px; border: 1px solid var(--border-subtle); border-radius: 9px;
+  background: var(--bg-surface); text-align: left;
+}
+.sdThemeChip:hover { border-color: var(--color-primary-light); background: var(--fill-light); }
+.sdThemeChip.isActive { border-color: var(--color-primary); background: var(--color-primary-bg); box-shadow: 0 0 0 1px var(--color-primary); }
+.sdThemeThumb { flex: 0 0 auto; display: block; border-radius: 4px; }
+.sdThemeMeta { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.sdThemeMeta strong { font-size: 12px; font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sdThemeChip.isActive .sdThemeMeta strong { color: var(--color-primary); }
+.sdThemeMeta em { font-size: 10px; font-style: normal; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sdCheck {
+  position: absolute; top: 4px; right: 4px; display: flex; align-items: center; justify-content: center;
+  width: 14px; height: 14px; border-radius: 50%; background: var(--color-primary); color: #fff;
+}
+
+@media (max-width: 1180px) {
+  .sdBody { grid-template-columns: 110px minmax(0, 1fr) 300px; }
+}
+@media (max-width: 900px) {
+  .sdBody { grid-template-columns: minmax(0, 1fr); grid-auto-rows: min-content; }
+  .sdPages, .sdPanel { border: 0; border-top: 1px solid var(--border-subtle); }
+  .sdStage { min-height: 480px; }
+}

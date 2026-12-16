@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-A BigLazyCat Writer plugin for turning a folder or a single long document into an EPUB, PDF, Word or HTML book.
+A BigLazyCat Writer plugin for turning a folder or a single long document into an EPUB, PDF, Word or HTML book, or into a shareable card (PNG/WebP/JPEG/ZIP).
 
 ## Install & use
 
@@ -13,6 +13,16 @@ A BigLazyCat Writer plugin for turning a folder or a single long document into a
 A folder book uses every saved document in its subtree; a single-document book uses that one long article as its only chapter. Save your edits before opening a new book session. Host and plugin API requirements are declared in [package.json](package.json).
 
 A single document can also be made into a book. For a quick document-only export, the host's native 「导出文稿」 (Export document) command remains available.
+
+## Share cards
+
+Cards are a separate feature from book typesetting and never share its settings.
+
+1. Right-click an article and choose 「制作分享卡片」 (Make a share card), or start from the editor for the open document. From the sidebar you can browse the workspace or paste Markdown.
+2. Edit the body on the left, preview in the middle, and tune theme, font, size, leading, padding, highlight, background and signature on the right.
+3. Pick a ratio and format, then export. A single page becomes an image; multiple pages are packed into a ZIP.
+
+Card Markdown covers headings, lists, quotes, callouts, code blocks, tables, images and `==highlight==`; a line with `===` starts a new page. Line breaking applies CJK kinsoku, punctuation kerning and per-glyph measuring, so long paragraphs and headings paginate without leaving a heading stranded at the bottom.
 
 ## Highlights
 

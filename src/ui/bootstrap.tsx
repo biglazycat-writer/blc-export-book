@@ -2,12 +2,13 @@ import {connect} from 'blc-plugin-sdk/browser';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import {configureSDK} from './bridge/sdk';
+import {ensureCardFonts} from './features/card/card-fonts';
 import './i18n';
 import './app.css';
 import 'katex/dist/katex.min.css';
 
-// Canvas-drawn EPUB covers need the theme faces ready before they are painted.
-if ('fonts' in document) for (const face of ['400 16px "Noto Serif SC"','700 16px "Noto Serif SC"','700 16px "Noto Sans SC"','400 16px "LXGW WenKai"','500 16px "LXGW WenKai"','400 16px "Smiley Sans"']) void document.fonts.load(face).catch(()=>{});
+// Canvas-drawn posters need the bundled theme faces ready before they are painted.
+void ensureCardFonts();
 
 const root=document.getElementById('app')!;
 try {

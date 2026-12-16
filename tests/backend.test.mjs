@@ -25,12 +25,48 @@ test('manifest commands are registered and open the folder picker with immutable
  assert.equal(h.opened[0].options.context.editorId,undefined);assert.equal(inv.editorId,'editor');
 });
 
-test('the book feature is restricted to resource and sidebar placements',()=>{
- const [feature]=manifest.biglazycat.contributes.features;
- assert.deepEqual(feature.actions,{resource:{command:'export.book'},sidebar:{command:'export.book'}});
- assert.deepEqual(feature.defaults,['resource']);
- assert.equal(manifest.biglazycat.contributes.features.length,1);
- assert.equal(manifest.biglazycat.contributes.views[0].multiple,true);
+test('book and card features are separate entry points',()=>{
+ const [book,card]=manifest.biglazycat.contributes.features;
+ assert.deepEqual(book.actions,{resource:{command:'export.book'},sidebar:{command:'export.book'}});
+ assert.deepEqual(book.defaults,['resource']);
+ assert.deepEqual(card.actions,{resource:{command:'export.card'},editor:{command:'export.card'},sidebar:{command:'export.card'}});
+ assert.equal(manifest.biglazycat.contributes.features.length,2);
+ const views=manifest.biglazycat.contributes.views;
+ assert.deepEqual(views.map(v=>v.id),['main','card']);
+ assert.equal(views.every(v=>v.multiple===true),true);
+});
+
+test('card export opens its own view and never reuses the book route',async t=>{
+ const h=await harness(t);
+ await h.invoke('export.card',{},h.inv);
+ assert.equal(h.opened[0].id,'card');
+ assert.deepEqual(h.opened[0].options.state,{mode:'card'});
+ h.items([{Rel:'长文.md',Name:'长文.md',IsDir:false}]);
+ await h.invoke('export.card',{}, {...h.inv,source:'resource',resource:'长文.md'});
+ assert.deepEqual(h.opened[1].options.state,{mode:'card',filePath:'长文.md'});
+ h.items([{Rel:'书稿',Name:'书稿',IsDir:true}]);
+ await h.invoke('export.card',{}, {...h.inv,source:'resource',resource:'书稿'});
+ assert.deepEqual(h.opened[2].options.state,{mode:'card',browsePath:'书稿'});
+});
+
+test('card export reads the live editor document without requiring a save',async t=>{
+ const h=await harness(t);
+ await h.invoke('export.card',{}, {...h.inv,source:'editor',documentId:'doc-1',editorId:'editor-1',revision:'rev-7'});
+ assert.equal(h.opened[0].id,'card');
+ assert.deepEqual(h.opened[0].options.state,{mode:'card',documentId:'doc-1',editorId:'editor-1',revision:'rev-7'});
+});
+
+test('save.begin keeps book and card formats apart',async t=>{
+ const h=await harness(t);
+ await assert.rejects(()=>h.invoke('save.begin',{filename:'卡片.png'}),/不支持的书籍导出格式/);
+ await assert.rejects(()=>h.invoke('save.begin',{filename:'书.pdf',kind:'card'}),/不支持的卡片导出格式/);
+ const image=await h.invoke('save.begin',{filename:'卡片.png',kind:'card'});
+ assert.equal(image.cancelled,false);
+ assert.equal(typeof image.id,'string');
+ const zip=await h.invoke('save.begin',{filename:'卡片.zip',kind:'card'});
+ assert.equal(zip.cancelled,false);
+ const book=await h.invoke('save.begin',{filename:'书.pdf'});
+ assert.equal(book.cancelled,false);
 });
 
 test('compiles a chunked PDF job with the bundled engine and isolates the job by view', async t => {
